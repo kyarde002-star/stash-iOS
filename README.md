@@ -53,7 +53,8 @@ The project's shared Tidal relay and the JioSaavn fallback were not ported. Both
 
 ## New in 0.6: lyrics translation and full-screen lyrics
 
-(0.6.1: translations people wrote on Genius come first.)
+(0.6.1: translations people wrote on Genius come first. 0.6.2: songs in mixed languages get
+translated properly instead of "Already in your language".)
 
 Above the lyrics: **Translate** shows a translation under each line (into your phone's
 language, or the one chosen in Settings › Playback), and **Romanize** shows Japanese, Korean,

@@ -9,6 +9,10 @@ struct LyricsTranslation: Sendable {
     /// "Genius" or "Google Translate", for the note above the lyrics.
     var translatedBy = ""
     var romanizedBy = ""
+    /// Every line came back unchanged: the lyrics really are in your language.
+    var alreadyInLanguage = false
+    /// Machine translation was tried and didn't answer.
+    var translationFailed = false
 }
 
 /// Google Translate's public web endpoint, as Stash for Windows uses. Only the lyric lines
@@ -24,14 +28,22 @@ actor LyricsTranslator {
     func translateLyrics(_ lines: [String], to target: String, artist: String, title: String, useGenius: Bool) async throws -> LyricsTranslation {
         let g = useGenius ? await Genius.shared.lookup(artist: artist, title: title, lines: lines, target: target) : nil
         var google: LyricsTranslation?
+        var googleFailed = false
         if g?.translated == nil || g?.romanized == nil {
-            do { google = try await translate(lines, to: target) } catch { if g == nil { throw error } }
+            do { google = try await translate(lines, to: target) } catch { if g == nil { throw error }; googleFailed = true }
         }
         var out = LyricsTranslation(source: google?.source ?? "",
                                     translated: g?.translated ?? google?.translated ?? [],
                                     romanized: g?.romanized ?? google?.romanized ?? [])
         out.translatedBy = g?.translated != nil ? "Genius" : (google?.translated.isEmpty == false ? "Google Translate" : "")
         out.romanizedBy = g?.romanized != nil ? "Genius" : (google?.romanized.isEmpty == false ? "Google Translate" : "")
+        out.translationFailed = g?.translated == nil && googleFailed
+        if g?.translated == nil, let google {
+            let changed = zip(lines, google.translated).contains { orig, tr in
+                !tr.isEmpty && tr.lowercased() != orig.lowercased()
+            }
+            out.alreadyInLanguage = !changed
+        }
         return out
     }
 
@@ -58,8 +70,10 @@ actor LyricsTranslator {
             !romanized[i].isEmpty && romanized[i].lowercased() != lines[i].lowercased()
                 && (latin.map { lines[i].wholeMatch(of: $0) == nil } ?? true)
         }
-        let out = LyricsTranslation(source: source, translated: source == target ? [] : translated,
-                                    romanized: helpsToRomanize ? romanized : [])
+        // Keep every line's translation even when the song as a whole looks like it's already in
+        // your language: mixed songs (a few English lines) still need the rest translated.
+        // Lines that come back unchanged are hidden on screen.
+        let out = LyricsTranslation(source: source, translated: translated, romanized: helpsToRomanize ? romanized : [])
         cache[key] = out
         return out
     }
@@ -73,7 +87,9 @@ actor LyricsTranslator {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded;charset=UTF-8", forHTTPHeaderField: "Content-Type")
-        var allowed = CharacterSet.alphanumerics; allowed.insert(charactersIn: "-._~")
+        // Only plain ASCII letters and digits go through unescaped: Japanese, Korean and other
+        // scripts must be percent-encoded as UTF-8, or the translator misreads them.
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
         let q = lines.joined(separator: "\n").addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
         req.httpBody = Data("q=\(q)".utf8)
         req.timeoutInterval = 10
@@ -133,7 +149,7 @@ actor Genius {
     private func findSong(artist: String, title: String) async -> JSONObject? {
         let primary = artist.components(separatedBy: CharacterSet(charactersIn: ",&")).first?.components(separatedBy: " feat").first?
             .trimmingCharacters(in: .whitespaces) ?? artist
-        var allowed = CharacterSet.alphanumerics; allowed.insert(charactersIn: "-._~")
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
         let q = "\(primary) \(title)".addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
         guard let j = await json("https://genius.com/api/search/song?q=\(q)&per_page=10") else { return nil }
         let hits = (j.pathArr("response", "sections") ?? []).objects.flatMap { ($0.arr("hits") ?? []).objects }

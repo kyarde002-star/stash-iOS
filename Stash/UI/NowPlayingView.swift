@@ -550,7 +550,8 @@ private struct LyricsTools: View {
         if translating { return "Translating…" }
         if let error { return error }
         if let t = translation {
-            if settings.lyricsTranslate, t.translated.isEmpty { return "Already in your language" }
+            if settings.lyricsTranslate, t.alreadyInLanguage { return "Already in your language" }
+            if settings.lyricsTranslate, t.translationFailed { return "Couldn't translate right now" }
             let by = [settings.lyricsTranslate ? t.translatedBy : "", settings.lyricsRomanize ? t.romanizedBy : ""]
                 .filter { !$0.isEmpty }
             let credit = Array(NSOrderedSet(array: by)).compactMap { $0 as? String }.joined(separator: " + ")
