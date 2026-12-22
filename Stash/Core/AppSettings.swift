@@ -152,6 +152,13 @@ final class AppSettings: ObservableObject {
     /// The live line at the bottom of Now Playing (off: a quiet "View lyrics ♪").
     @AppStorage("liveLyricsLine") var liveLyricsLine = true
     @AppStorage("syncedLyricsOnly") var syncedLyricsOnly = false
+    /// Lyrics: a translation and/or romanization under each line (the buttons above the lyrics).
+    @AppStorage("lyricsTranslate") var lyricsTranslate = false
+    @AppStorage("lyricsRomanize") var lyricsRomanize = false
+    /// Language code to translate lyrics into; empty = the phone's language.
+    @AppStorage("translateTo") var translateTo = ""
+    /// Translations people wrote on Genius first; Google Translate when Genius has none.
+    @AppStorage("geniusTranslations") var geniusTranslations = true
 
     // Equalizer (mirrored into AudioEffects for the audio thread)
     @AppStorage("eqEnabled") var eqEnabled = false { didSet { pushEffects() } }

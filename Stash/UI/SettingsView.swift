@@ -415,7 +415,7 @@ struct SettingsView: View {
         .init(id: "Crossfade", page: .playback, keywords: "crossfade blend gapless"),
         .init(id: "Save battery in Low Power Mode", page: .playback, keywords: "battery power low power saver energy"),
         .init(id: "Resume when headphones reconnect", page: .playback, keywords: "headphones bluetooth"),
-        .init(id: "Lyrics", page: .playback, keywords: "lyrics synced lrc"),
+        .init(id: "Lyrics", page: .playback, keywords: "lyrics synced lrc translate translation romanize romaji"),
         .init(id: "Lossless", page: .audio, keywords: "lossless flac qobuz hi-res quality"),
         .init(id: "Download quality", page: .audio, keywords: "download quality flac aac"),
         .init(id: "Data saver", page: .audio, keywords: "data saver cellular"),
@@ -664,6 +664,22 @@ struct PlaybackSettingsView: View {
                 RowDivider()
                 SettingRow(title: "Live lyrics line", subtitle: "The line being sung, under the controls. Off: a quiet “View lyrics ♪”.") {
                     Toggle("", isOn: $settings.liveLyricsLine).labelsHidden()
+                }
+                RowDivider()
+                SettingRow(title: "Translations from Genius first", subtitle: "Translations and romanizations people wrote on Genius, when it has them; Google Translate otherwise.") {
+                    Toggle("", isOn: $settings.geniusTranslations).labelsHidden()
+                }
+                RowDivider()
+                SettingRow(title: "Translate lyrics into", subtitle: "For the Translate button above the lyrics. Only the song's name and lyric lines are sent to Genius and Google Translate.") {
+                    Menu {
+                        Button("Phone's language") { settings.translateTo = "" }
+                        ForEach(["en", "es", "fr", "de", "it", "pt", "nl", "sv", "pl", "tr", "ru", "uk", "ar", "hi", "id", "vi", "th", "ja", "ko", "zh-CN", "zh-TW", "fil"], id: \.self) { code in
+                            Button(Locale.current.localizedString(forIdentifier: code) ?? code) { settings.translateTo = code }
+                        }
+                    } label: {
+                        Text(settings.translateTo.isEmpty ? "Phone's language" : (Locale.current.localizedString(forIdentifier: settings.translateTo) ?? settings.translateTo))
+                            .font(.subheadline).lineLimit(1)
+                    }
                 }
                 RowDivider()
                 Button {

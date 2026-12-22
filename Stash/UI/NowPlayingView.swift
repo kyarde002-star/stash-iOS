@@ -17,6 +17,10 @@ struct NowPlayingView: View {
     @State private var fixing: QueueItem?
     @State private var lyrics: Lyrics?
     @State private var lyricsLoading = false
+    @State private var translation: LyricsTranslation?
+    @State private var translating = false
+    @State private var translateError: String?
+    @State private var fullLyrics = false
     @State private var albumTarget: RemoteAlbum?
     @State private var artistTarget: RemoteArtist?
 
@@ -55,7 +59,8 @@ struct NowPlayingView: View {
                 topBar
                 if showLyrics {
                     lyricsHeader(item)
-                    LyricsPane(lyrics: lyrics, loading: lyricsLoading)
+                    LyricsTools(translating: translating, translation: translation, error: translateError) { fullLyrics = true }
+                    LyricsPane(lyrics: lyrics, loading: lyricsLoading, translation: translation)
                         .frame(maxHeight: .infinity)
                 } else if fullBleed {
                     Spacer(minLength: 0)
@@ -88,6 +93,13 @@ struct NowPlayingView: View {
         .background { AmbientBackground(artURL: item.artURL, dimmed: showLyrics) }
         .preferredColorScheme(.dark)
         .task(id: item.key) { await loadLyrics(item) }
+        .task(id: "\(item.key)|\(settings.lyricsTranslate)|\(settings.lyricsRomanize)|\(settings.translateTo)|\(settings.geniusTranslations)|\(lyrics?.synced.count ?? -1)") {
+            await loadTranslation()
+        }
+        .fullScreenCover(isPresented: $fullLyrics) {
+            FullScreenLyrics(item: item, lyrics: lyrics, loading: lyricsLoading, translation: translation,
+                             translating: translating, error: translateError)
+        }
     }
 
     // MARK: Pieces
@@ -283,7 +295,25 @@ struct NowPlayingView: View {
         }
     }
 
+    /// Translation and romanization, when either is switched on and the song has lyrics.
+    @MainActor private func loadTranslation() async {
+        guard settings.lyricsTranslate || settings.lyricsRomanize, let lyrics else { translation = nil; return }
+        let lines = lyrics.synced.isEmpty ? (lyrics.plain ?? "").components(separatedBy: "\n") : lyrics.synced.map(\.text)
+        guard lines.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return }
+        let target = settings.translateTo.isEmpty ? LyricsTranslator.defaultTarget : settings.translateTo
+        translating = true
+        translateError = nil
+        let current = player.current
+        do {
+            translation = try await LyricsTranslator.shared.translateLyrics(
+                lines, to: target, artist: current?.artist ?? "", title: current?.title ?? "", useGenius: settings.geniusTranslations)
+        }
+        catch { if !Task.isCancelled { translateError = "Couldn't translate right now" } }
+        translating = false
+    }
+
     @MainActor private func loadLyrics(_ item: QueueItem) async {
+        translation = nil
         lyrics = nil
         guard settings.showLyrics else { return }
         lyricsLoading = true
@@ -428,7 +458,21 @@ private struct LyricsPane: View {
     @ObservedObject private var clock = PlaybackClock.shared
     let lyrics: Lyrics?
     let loading: Bool
+    var translation: LyricsTranslation? = nil
+    var size: CGFloat = 28
     @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var settings: AppSettings
+
+    /// The romanization and translation under line `i`, when they're on and add something.
+    @ViewBuilder
+    private func extras(_ i: Int, _ text: String) -> some View {
+        if settings.lyricsRomanize, let r = translation?.romanized[safe: i], !r.isEmpty, r.lowercased() != text.lowercased() {
+            Text(r).font(.system(size: size * 0.6, weight: .semibold))
+        }
+        if settings.lyricsTranslate, let t = translation?.translated[safe: i], !t.isEmpty, t != text {
+            Text(t).font(.system(size: size * 0.55, weight: .medium)).italic().opacity(0.8)
+        }
+    }
 
     var body: some View {
         if loading {
@@ -446,7 +490,10 @@ private struct LyricsPane: View {
                                 if line.text.isEmpty {
                                     if i == active { GapNotes() } else { Text("♪").font(.title2.bold()) }
                                 } else {
-                                    Text(line.text).font(.system(size: 28, weight: .bold))
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(line.text).font(.system(size: size, weight: .bold))
+                                        extras(i, line.text)
+                                    }
                                 }
                             }
                             .foregroundStyle(i == active ? Color.white : Color.white.opacity(distance < 0 ? 0.35 : 0.22))
@@ -466,7 +513,21 @@ private struct LyricsPane: View {
                                          .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
                                  startPoint: .top, endPoint: .bottom))
         } else if let plain = lyrics?.plain, !plain.isEmpty {
-            ScrollView { Text(plain).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(plain.components(separatedBy: "\n").enumerated()), id: \.offset) { i, line in
+                        if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                            Color.clear.frame(height: 6)
+                        } else {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(line).font(.system(size: size * 0.7, weight: .semibold))
+                                extras(i, line)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         } else if lyrics?.instrumental == true {
             EmptyState(icon: "pianokeys", title: "Instrumental", message: "").frame(maxHeight: .infinity)
         } else {
@@ -474,6 +535,118 @@ private struct LyricsPane: View {
                 .frame(maxHeight: .infinity)
         }
     }
+}
+
+/// Translate / Romanize / full screen, above the lyrics.
+private struct LyricsTools: View {
+    let translating: Bool
+    let translation: LyricsTranslation?
+    let error: String?
+    var big = false
+    var onFullScreen: (() -> Void)?
+    @EnvironmentObject private var settings: AppSettings
+
+    private var note: String {
+        if translating { return "Translating…" }
+        if let error { return error }
+        if let t = translation {
+            if settings.lyricsTranslate, t.translated.isEmpty { return "Already in your language" }
+            let by = [settings.lyricsTranslate ? t.translatedBy : "", settings.lyricsRomanize ? t.romanizedBy : ""]
+                .filter { !$0.isEmpty }
+            let credit = Array(NSOrderedSet(array: by)).compactMap { $0 as? String }.joined(separator: " + ")
+            if !credit.isEmpty { return credit }
+            if !t.source.isEmpty { return "From " + (Locale.current.localizedString(forLanguageCode: t.source) ?? t.source) }
+        }
+        return ""
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            chip("Translate", on: $settings.lyricsTranslate)
+            chip("Romanize", on: $settings.lyricsRomanize)
+            Text(note).font(.caption).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+            Spacer(minLength: 0)
+            if let onFullScreen {
+                Button(action: onFullScreen) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 14, weight: .semibold))
+                        .frame(width: 32, height: 32).background(.white.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .foregroundStyle(.white)
+    }
+
+    private func chip(_ title: String, on: Binding<Bool>) -> some View {
+        Button { on.wrappedValue.toggle() } label: {
+            Text(title).font(.system(size: big ? 15 : 13, weight: .semibold))
+                .padding(.horizontal, big ? 16 : 12).padding(.vertical, big ? 8 : 6)
+                .foregroundStyle(on.wrappedValue ? Color.black : Color.white)
+                .background(on.wrappedValue ? Color.white : Color.white.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Lyrics on their own, big, over the cover: for singing along. The screen stays on.
+private struct FullScreenLyrics: View {
+    let item: QueueItem
+    let lyrics: Lyrics?
+    let loading: Bool
+    let translation: LyricsTranslation?
+    let translating: Bool
+    let error: String?
+    @EnvironmentObject private var player: PlayerEngine
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            Color.clear.ignoresSafeArea()
+                .overlay { Artwork(url: item.artURL, size: 600, corner: 0).blur(radius: 60).opacity(0.55).scaleEffect(1.6) }
+                .clipped()
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    Artwork(url: item.artURL, size: 44, corner: 6)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(player.current?.title ?? item.title).font(.headline).lineLimit(1)
+                        Text(player.current?.artist ?? item.artist).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                    }
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(.system(size: 16, weight: .bold))
+                            .frame(width: 38, height: 38).background(.white.opacity(0.14), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                LyricsTools(translating: translating, translation: translation, error: error, big: true)
+                LyricsPane(lyrics: lyrics, loading: loading, translation: translation, size: 34)
+                    .frame(maxHeight: .infinity)
+                HStack(spacing: 36) {
+                    Spacer()
+                    Button { player.previous() } label: { Image(systemName: "backward.fill") }
+                    Button { player.togglePlay() } label: {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").foregroundStyle(.black)
+                            .frame(width: 60, height: 60).background(.white, in: Circle())
+                    }
+                    Button { player.next() } label: { Image(systemName: "forward.fill") }
+                    Spacer()
+                }
+                .font(.system(size: 24))
+                .buttonStyle(.plain)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 10)
+        }
+        .preferredColorScheme(.dark)
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
 
 private struct GapNotes: View {

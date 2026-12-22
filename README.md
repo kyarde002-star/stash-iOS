@@ -51,6 +51,22 @@ The project's shared Tidal relay and the JioSaavn fallback were not ported. Both
 - **Auto-sync** runs when you open the app, at most once every 6 hours, rather than on a schedule.
 - **Sign-in** happens in an in-app web view that uses a fresh, private browser session each time. If Google refuses to sign you in there, use **Paste cookie** (Settings › Accounts), the same fallback the Android README describes.
 
+## New in 0.6: lyrics translation and full-screen lyrics
+
+(0.6.1: translations people wrote on Genius come first.)
+
+Above the lyrics: **Translate** shows a translation under each line (into your phone's
+language, or the one chosen in Settings › Playback), and **Romanize** shows Japanese, Korean,
+Chinese and other scripts in Latin letters. Translations people wrote on Genius come first
+(when Genius has the song); Google Translate fills in the rest. The ⤢ button opens the lyrics full screen, big,
+over the cover, with the screen kept on. Only the song's name and lyric lines are sent.
+Stash for Windows 0.6 has the same (F for full screen).
+
+## Versions
+
+Stash for iPhone and Stash for Windows share version numbers from 0.5.0 on: the same number
+means they were released together and work with each other.
+
 ## New in 0.4: Stash Remote
 
 Control what's playing on your phone from a browser, like Spotify Connect. Turn it on in
