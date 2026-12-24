@@ -37,7 +37,7 @@ enum Backup {
         let playlists = (try? context.fetch(FetchDescriptor<Playlist>())) ?? []
         var settings: JSONObject = [:]
         for k in settingKeys { if let v = UserDefaults.standard.object(forKey: k) { settings[k] = v } }
-        let doc: JSONObject = [
+        var doc: JSONObject = [
             "format": "stash-ios-backup", "version": 1, "exportedAt": ISO8601DateFormatter().string(from: Date()),
             "settings": settings,
             "tracks": tracks.map { t -> JSONObject in
@@ -58,6 +58,10 @@ enum Backup {
                 return o.compactMapValues { $0 }
             },
         ]
+        // Lyrics you picked with "Wrong lyrics?" (Windows reads and writes the same thing).
+        if let data = try? Data(contentsOf: LyricsService.picksURL), let picks = try? JSONSerialization.jsonObject(with: data) as? JSONObject, !picks.isEmpty {
+            doc["lyricsPicks"] = picks
+        }
         let data = try JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys])
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Stash backup \(f.string(from: Date())).json")
@@ -85,6 +89,9 @@ enum Backup {
         let sync = SyncEngine.shared
         var summary = Summary()
         for (k, v) in json.obj("settings") ?? [:] where settingKeys.contains(k) { UserDefaults.standard.set(v, forKey: k) }
+        if let picks = json.obj("lyricsPicks"), !picks.isEmpty, let data = try? JSONSerialization.data(withJSONObject: picks) {
+            Task { await LyricsService.shared.mergePicks(data: data) }
+        }
         var byKey: [String: Track] = [:]
         for o in (json.arr("tracks") ?? []).objects {
             guard let key = o.str("key"), let title = o.str("title") else { continue }

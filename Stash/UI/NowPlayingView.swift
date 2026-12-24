@@ -21,6 +21,7 @@ struct NowPlayingView: View {
     @State private var translating = false
     @State private var translateError: String?
     @State private var fullLyrics = false
+    @State private var fixLyrics = false
     @State private var albumTarget: RemoteAlbum?
     @State private var artistTarget: RemoteArtist?
 
@@ -46,6 +47,11 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showSleep) { SleepTimerSheet() }
         .sheet(isPresented: $showEQ) { NavigationStack { EqualizerView() } }
         .sheet(item: $fixing) { BetterMatchSheet(item: $0) }
+        .sheet(isPresented: $fixLyrics) {
+            if let item = player.current {
+                LyricsFixSheet(item: item, picked: lyrics?.picked == true) { Task { await loadLyrics(item) } }
+            }
+        }
         .modifier(WrongSongDialog(isPresented: $showWrong, item: player.current) { fixing = player.current })
     }
 
@@ -59,8 +65,9 @@ struct NowPlayingView: View {
                 topBar
                 if showLyrics {
                     lyricsHeader(item)
-                    LyricsTools(translating: translating, translation: translation, error: translateError) { fullLyrics = true }
-                    LyricsPane(lyrics: lyrics, loading: lyricsLoading, translation: translation)
+                    LyricsTools(translating: translating, translation: translation, error: translateError,
+                                picked: lyrics?.picked == true, onWrong: lyrics == nil && lyricsLoading ? nil : { fixLyrics = true }) { fullLyrics = true }
+                    LyricsPane(lyrics: lyrics, loading: lyricsLoading, translation: translation) { fixLyrics = true }
                         .frame(maxHeight: .infinity)
                 } else if fullBleed {
                     Spacer(minLength: 0)
@@ -93,12 +100,12 @@ struct NowPlayingView: View {
         .background { AmbientBackground(artURL: item.artURL, dimmed: showLyrics) }
         .preferredColorScheme(.dark)
         .task(id: item.key) { await loadLyrics(item) }
-        .task(id: "\(item.key)|\(settings.lyricsTranslate)|\(settings.lyricsRomanize)|\(settings.translateTo)|\(settings.geniusTranslations)|\(lyrics?.synced.count ?? -1)") {
+        .task(id: "\(item.key)|\(settings.lyricsTranslate)|\(settings.lyricsRomanize)|\(settings.translateTo)|\(settings.geniusTranslations)|\(lyrics?.synced.count ?? -1)|\(lyrics?.plain?.count ?? -1)|\(lyrics?.picked == true)") {
             await loadTranslation()
         }
         .fullScreenCover(isPresented: $fullLyrics) {
             FullScreenLyrics(item: item, lyrics: lyrics, loading: lyricsLoading, translation: translation,
-                             translating: translating, error: translateError)
+                             translating: translating, error: translateError) { Task { await loadLyrics(item) } }
         }
     }
 
@@ -133,6 +140,9 @@ struct NowPlayingView: View {
                     Button { router.addToPlaylist = [t] } label: { Label("Add to playlist…", systemImage: "plus.circle") }
                 }
                 Button { showWrong = true } label: { Label("This song is wrong…", systemImage: "flag") }
+                if settings.showLyrics {
+                    Button { fixLyrics = true } label: { Label("Wrong lyrics…", systemImage: "text.badge.xmark") }
+                }
                 Button { showEQ = true } label: { Label("Equalizer", systemImage: "slider.vertical.3") }
             } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)).frame(width: 24, height: 24) }
             Button { showQueue = true } label: { Image(systemName: "list.bullet") }
@@ -460,6 +470,7 @@ private struct LyricsPane: View {
     let loading: Bool
     var translation: LyricsTranslation? = nil
     var size: CGFloat = 28
+    var onFind: (() -> Void)? = nil
     @EnvironmentObject private var player: PlayerEngine
     @EnvironmentObject private var settings: AppSettings
 
@@ -531,8 +542,19 @@ private struct LyricsPane: View {
         } else if lyrics?.instrumental == true {
             EmptyState(icon: "pianokeys", title: "Instrumental", message: "").frame(maxHeight: .infinity)
         } else {
-            EmptyState(icon: "quote.bubble", title: "No lyrics", message: "None of the lyrics sources have this song yet.")
-                .frame(maxHeight: .infinity)
+            VStack(spacing: 14) {
+                EmptyState(icon: lyrics?.hidden == true ? "eye.slash" : "quote.bubble", title: "No lyrics",
+                           message: lyrics?.hidden == true ? "You turned lyrics off for this song." : "None of the lyrics sources have this song yet.")
+                if let onFind {
+                    Button(action: onFind) {
+                        Text("Find lyrics").font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 18).padding(.vertical, 9)
+                            .background(.white.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxHeight: .infinity)
         }
     }
 }
@@ -543,6 +565,8 @@ private struct LyricsTools: View {
     let translation: LyricsTranslation?
     let error: String?
     var big = false
+    var picked = false
+    var onWrong: (() -> Void)? = nil
     var onFullScreen: (() -> Void)?
     @EnvironmentObject private var settings: AppSettings
 
@@ -567,6 +591,15 @@ private struct LyricsTools: View {
             chip("Romanize", on: $settings.lyricsRomanize)
             Text(note).font(.caption).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
             Spacer(minLength: 0)
+            if let onWrong {
+                // Wrong lyrics? Filled when the lyrics are ones you picked.
+                Button(action: onWrong) {
+                    Image(systemName: picked ? "flag.fill" : "flag").font(.system(size: 13, weight: .semibold))
+                        .frame(width: 32, height: 32).background(.white.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Wrong lyrics")
+            }
             if let onFullScreen {
                 Button(action: onFullScreen) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 14, weight: .semibold))
@@ -597,6 +630,8 @@ private struct FullScreenLyrics: View {
     let translation: LyricsTranslation?
     let translating: Bool
     let error: String?
+    var onPicked: () -> Void = {}
+    @State private var fixLyrics = false
     @EnvironmentObject private var player: PlayerEngine
     @Environment(\.dismiss) private var dismiss
 
@@ -620,8 +655,9 @@ private struct FullScreenLyrics: View {
                     }
                     .buttonStyle(.plain)
                 }
-                LyricsTools(translating: translating, translation: translation, error: error, big: true)
-                LyricsPane(lyrics: lyrics, loading: loading, translation: translation, size: 34)
+                LyricsTools(translating: translating, translation: translation, error: error, big: true,
+                            picked: lyrics?.picked == true, onWrong: loading ? nil : { fixLyrics = true })
+                LyricsPane(lyrics: lyrics, loading: loading, translation: translation, size: 34) { fixLyrics = true }
                     .frame(maxHeight: .infinity)
                 HStack(spacing: 36) {
                     Spacer()
@@ -641,6 +677,9 @@ private struct FullScreenLyrics: View {
             .padding(.vertical, 10)
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $fixLyrics) {
+            LyricsFixSheet(item: player.current ?? item, picked: lyrics?.picked == true, onDone: onPicked)
+        }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }

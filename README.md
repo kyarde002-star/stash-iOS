@@ -51,6 +51,25 @@ The project's shared Tidal relay and the JioSaavn fallback were not ported. Both
 - **Auto-sync** runs when you open the app, at most once every 6 hours, rather than on a schedule.
 - **Sign-in** happens in an in-app web view that uses a fresh, private browser session each time. If Google refuses to sign you in there, use **Paste cookie** (Settings › Accounts), the same fallback the Android README describes.
 
+## 0.8.1: Wrong lyrics?
+
+- A flag button beside Translate / Romanize (and **Wrong lyrics…** in the Now Playing ··· menu) lists
+  LRCLIB's other lyrics for the song, closest length first, with a search box for other words.
+  Pick one, or **No lyrics for this song**; the pick is kept per song (Application Support /
+  lyrics-picks.json) until **Back to automatic**. "Re-check library for synced lyrics" leaves picks alone.
+- "No lyrics" now has a **Find lyrics** button.
+- Picks travel in backups as `lyricsPicks`, the same as Stash for Windows.
+- Wrong songs were already covered: the flag by the title, "This song is wrong…" and Find a better match.
+
+## 0.8
+
+Version number only, to match Stash for Windows 0.8.0.
+
+## 0.7
+
+Stash for Windows gets album and artist pages and album/artist search (the iPhone app
+already had them; its 0.7.0 only matches the version number).
+
 ## New in 0.6: lyrics translation and full-screen lyrics
 
 (0.6.1: translations people wrote on Genius come first. 0.6.2: songs in mixed languages get

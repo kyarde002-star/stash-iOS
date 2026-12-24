@@ -10,6 +10,10 @@ struct Lyrics: Sendable {
     var synced: [LyricLine]
     var plain: String?
     var instrumental: Bool = false
+    /// Lyrics you picked with "Wrong lyrics?", kept for this song.
+    var picked: Bool = false
+    /// You chose "No lyrics for this song".
+    var hidden: Bool = false
 
     var isEmpty: Bool { synced.isEmpty && (plain?.isEmpty ?? true) && !instrumental }
 
@@ -82,6 +86,12 @@ actor LyricsService {
     /// LRCLIB (exact, then fuzzy), then SimpMusic's community lyrics, then YouTube Music's
     /// own lyrics. The first synced answer wins; plain text is kept only if nothing is synced.
     func lyrics(for item: QueueItem, syncedOnly: Bool = false) async -> Lyrics? {
+        if let p = allPicks()[item.key] {
+            if p.bool("none") == true { return Lyrics(synced: [], plain: nil, picked: true, hidden: true) }
+            var l = Self.lyrics(from: p)
+            l.picked = true
+            return l
+        }
         if let l = memory[item.key] { return l }
         let file = cacheFolder.appendingPathComponent(Hash.md5(item.key) + ".json")
         if let data = try? Data(contentsOf: file), let json = JSON.parse(data) {
@@ -117,6 +127,7 @@ actor LyricsService {
 
     /// True when the cached answer for this song has timed lines (or it's instrumental).
     func hasSynced(_ key: String) -> Bool {
+        if allPicks()[key] != nil { return true }   // your pick stays, even when it's plain
         if let l = memory[key] { return !l.synced.isEmpty || l.instrumental }
         let file = cacheFolder.appendingPathComponent(Hash.md5(key) + ".json")
         guard let data = try? Data(contentsOf: file), let json = JSON.parse(data) else { return false }
@@ -127,6 +138,68 @@ actor LyricsService {
     func forget(_ key: String) {
         memory[key] = nil
         try? FileManager.default.removeItem(at: cacheFolder.appendingPathComponent(Hash.md5(key) + ".json"))
+    }
+
+    // MARK: Wrong lyrics? (your pick per song)
+
+    private var picks: [String: JSONObject]?
+    nonisolated static var picksURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("lyrics-picks.json")
+    }
+    private var picksFile: URL { Self.picksURL }
+    func allPicks() -> [String: JSONObject] {
+        if let picks { return picks }
+        let loaded = (try? Data(contentsOf: picksFile)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: JSONObject] } ?? [:]
+        picks = loaded
+        return loaded
+    }
+    /// The lyrics to use for this song, `["none": true]` for none, or nil to go back to automatic.
+    func pick(_ key: String, hit: JSONObject?) {
+        var all = allPicks()
+        all[key] = hit
+        picks = all
+        if let data = try? JSONSerialization.data(withJSONObject: all) { try? data.write(to: picksFile, options: .atomic) }
+        forget(key)
+    }
+    func choose(_ key: String, _ c: LyricsCandidate) { pick(key, hit: c.hit) }
+    func hide(_ key: String) { pick(key, hit: ["none": true]) }
+    func automatic(_ key: String) { pick(key, hit: nil) }
+
+    /// Picks travel in backups (Windows reads the same `lyricsPicks`).
+    func mergePicks(data: Data) {
+        guard let more = (try? JSONSerialization.jsonObject(with: data)) as? [String: JSONObject] else { return }
+        var all = allPicks()
+        all.merge(more) { _, new in new }
+        picks = all
+        if let data = try? JSONSerialization.data(withJSONObject: all) { try? data.write(to: picksFile, options: .atomic) }
+        for key in more.keys { forget(key) }
+    }
+
+    /// Other lyrics LRCLIB has for a song (or for words you type), closest length first.
+    func candidates(for item: QueueItem, query: String? = nil) async throws -> [LyricsCandidate] {
+        let headers = ["User-Agent": "Stash-iOS (https://github.com/rawnaldclark/Stash)"]
+        let words = query?.trimmingCharacters(in: .whitespaces) ?? ""
+        let url = base.appendingPathComponent("search").appending(query: words.isEmpty
+            ? ["artist_name": item.artist, "track_name": item.title] : ["q": words])
+        let data = try await HTTP.getOK(url, headers: headers)
+        var list = ((try? JSONSerialization.jsonObject(with: data)) as? JSONArray)?.objects ?? []
+        if words.isEmpty, list.isEmpty { return try await candidates(for: item, query: "\(item.artist) \(item.title)") }
+        let secs = Double(item.durationMs) / 1000
+        list = list.filter { !($0.str("syncedLyrics") ?? "").isEmpty || !($0.str("plainLyrics") ?? "").isEmpty || $0.bool("instrumental") == true }
+        if secs > 0 { list.sort { abs(($0.double("duration") ?? 0) - secs) < abs(($1.double("duration") ?? 0) - secs) } }
+        return list.prefix(20).map { x in
+            let synced = x.str("syncedLyrics") ?? "", plain = x.str("plainLyrics") ?? ""
+            let source = plain.isEmpty ? synced : plain
+            // Just enough to tell them apart: the first two lines.
+            let preview = source.components(separatedBy: .newlines)
+                .map { $0.replacingOccurrences(of: #"\[[^\]]*\]"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }.prefix(2).joined(separator: " / ")
+            return LyricsCandidate(id: x.int("id") ?? Int.random(in: 1...Int.max), title: x.str("trackName") ?? "", artist: x.str("artistName") ?? "",
+                                   album: x.str("albumName") ?? "", duration: x.double("duration") ?? 0,
+                                   syncedLyrics: synced, plainLyrics: plain, instrumental: x.bool("instrumental") ?? false, preview: preview)
+        }
     }
 
     private func lrclib(_ item: QueueItem) async -> JSONObject? {
@@ -165,6 +238,21 @@ actor LyricsService {
                plain: json.str("plainLyrics"),
                instrumental: json.bool("instrumental") ?? false)
     }
+}
+
+/// One of LRCLIB's answers in "Wrong lyrics?".
+struct LyricsCandidate: Identifiable, Sendable {
+    let id: Int
+    let title: String
+    let artist: String
+    let album: String
+    let duration: Double
+    let syncedLyrics: String
+    let plainLyrics: String
+    let instrumental: Bool
+    let preview: String
+    var synced: Bool { !syncedLyrics.isEmpty }
+    var hit: JSONObject { ["syncedLyrics": syncedLyrics, "plainLyrics": plainLyrics, "instrumental": instrumental] }
 }
 
 /// Settings › Playback › Re-check library for synced lyrics: walks the library slowly,
