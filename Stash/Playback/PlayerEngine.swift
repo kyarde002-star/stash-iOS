@@ -58,7 +58,17 @@ final class PlayerEngine: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var source: StreamSource?
     @Published private(set) var errorMessage: String?
-    @Published var shuffle = false { didSet { reshuffle() } }
+    @Published var shuffle = false {
+        didSet { if !shuffle, heavyRotation { heavyRotation = false } else { reshuffle() } }
+    }
+    /// Heavy Rotation: a shuffle where the songs you've played most come up more often.
+    /// Turning it on turns shuffle on; turning shuffle off turns it off.
+    @Published var heavyRotation = false {
+        didSet {
+            guard oldValue != heavyRotation else { return }
+            if heavyRotation, !shuffle { shuffle = true } else { reshuffle() }
+        }
+    }
     @Published var repeatMode: RepeatMode = .off
     @Published private(set) var contextName: String = ""
     @Published private(set) var sleepTimer: SleepTimer = .off
@@ -122,7 +132,7 @@ final class PlayerEngine: ObservableObject {
         radioName = nil
         order = Array(items.indices)
         if shuffle {
-            var rest = order.filter { $0 != startAt }.shuffled()
+            var rest = shuffled(order.filter { $0 != startAt })
             rest.insert(startAt, at: 0)
             order = rest
             index = 0
@@ -410,11 +420,30 @@ final class PlayerEngine: ObservableObject {
         next()
     }
 
+    /// A plain shuffle, or Heavy Rotation's: every song still plays once, but the more you've
+    /// played one the likelier it comes up early (weighted random order, Efraimidis–Spirakis).
+    private func shuffled(_ indices: [Int]) -> [Int] {
+        guard heavyRotation else { return indices.shuffled() }
+        let counts = Self.playCounts(Set(indices.map { queue[$0].key }))
+        return indices.map { i -> (Int, Double) in
+            let weight = 1 + Double(counts[queue[i].key] ?? 0)
+            return (i, pow(Double.random(in: Double.ulpOfOne..<1), 1 / weight))
+        }
+        .sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    static func playCounts(_ keys: Set<String>) -> [String: Int] {
+        let played = (try? Storage.container.mainContext.fetch(FetchDescriptor<Track>(predicate: #Predicate { $0.playCount > 0 }))) ?? []
+        var out: [String: Int] = [:]
+        for t in played where keys.contains(t.key) { out[t.key] = t.playCount }
+        return out
+    }
+
     private func reshuffle() {
         guard !queue.isEmpty, order.indices.contains(index) else { return }
         let playing = order[index]
         if shuffle {
-            order = [playing] + queue.indices.filter { $0 != playing }.shuffled()
+            order = [playing] + shuffled(queue.indices.filter { $0 != playing })
             index = 0
         } else {
             order = Array(queue.indices)

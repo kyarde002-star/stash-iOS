@@ -161,7 +161,7 @@ struct NowPlayingView: View {
                 if centered { Spacer(minLength: 0) }
                 Button { goToAlbum(item) } label: {
                     HStack(spacing: 6) {
-                        Text(item.title).font(.title3.weight(.bold)).lineLimit(1)
+                        Text(item.title).lookTitle(.title3.weight(.bold), size: 22).lineLimit(1)
                         Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Palette.secondary)
                     }
                 }
@@ -256,15 +256,30 @@ struct NowPlayingView: View {
 
     private var controls: some View {
         HStack {
-            Button { player.shuffle.toggle() } label: {
-                Image(systemName: "shuffle").foregroundStyle(player.shuffle ? accent.color : Palette.secondary)
+            // Off → Shuffle → Heavy Rotation (your most-played come up more) → off.
+            Button {
+                if !player.shuffle { player.shuffle = true }
+                else if !player.heavyRotation {
+                    player.heavyRotation = true
+                    UIRouter.shared.showToast("Heavy Rotation: your most-played songs come up more")
+                } else { player.shuffle = false }
+            } label: {
+                Image(systemName: "shuffle")
+                    .foregroundStyle(player.heavyRotation ? Color.orange : player.shuffle ? accent.color : Palette.secondary)
+                    .overlay(alignment: .topTrailing) {
+                        if player.heavyRotation {
+                            Image(systemName: "flame.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.orange).offset(x: 7, y: -6)
+                        }
+                    }
             }
+            .accessibilityLabel(player.heavyRotation ? "Heavy Rotation" : player.shuffle ? "Shuffle on" : "Shuffle off")
             Spacer()
             Button { player.previous() } label: { Image(systemName: "backward.end.fill").font(.title2) }
             Spacer()
             Button { player.togglePlay() } label: {
                 ZStack {
                     Circle().fill(accent.color).frame(width: 66, height: 66)
+                        .shadow(color: Water.on ? Water.cyan.opacity(0.55) : .clear, radius: 16)
                     if player.isBuffering && !player.isPlaying {
                         ProgressView().tint(.black)
                     } else {
@@ -389,6 +404,15 @@ private struct AmbientBackground: View {
     }
 
     var body: some View {
+        switch settings.look {
+        case .deepWater: WaterBackdrop(strong: !dimmed).ignoresSafeArea()
+        case .lineup: LineupBackdrop(strong: !dimmed).ignoresSafeArea()
+        case .mixtape: MixtapeBackdrop(strong: true).ignoresSafeArea()
+        case .classic: classic
+        }
+    }
+
+    private var classic: some View {
         // The glows sit in an overlay so their size never widens the screen's layout.
         Color.black.overlay {
             if settings.ambientStyle == .softGlow {
@@ -507,7 +531,8 @@ private struct LyricsPane: View {
                                     }
                                 }
                             }
-                            .foregroundStyle(i == active ? Color.white : Color.white.opacity(distance < 0 ? 0.35 : 0.22))
+                            .foregroundStyle(i == active ? (settings.look.fillsCurrentRow ? (settings.look.accent ?? .white) : Color.white) : Color.white.opacity(distance < 0 ? 0.35 : 0.22))
+                            .shadow(color: i == active && Water.on ? Water.cyan.opacity(0.8) : .clear, radius: 10)
                             .blur(radius: distance > 0 ? min(CGFloat(distance) * 0.8, 3) : 0)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(i)
@@ -796,6 +821,8 @@ private struct ScrubBar: View {
                        if !editing, let s = scrubbing { player.seek(to: s); scrubbing = nil }
                    })
                 .tint(accent.color)
+                // Deep Water: the played part glows.
+                .shadow(color: Water.on ? Water.cyan.opacity(0.55) : .clear, radius: 6)
             HStack {
                 Text((scrubbing ?? clock.position).clock)
                 Spacer()

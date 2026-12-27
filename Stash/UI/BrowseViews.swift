@@ -173,6 +173,7 @@ struct CatalogPlaylistView: View {
                             player.play(tracks.map { QueueItem($0) }, context: playlist.title)
                         }
                         PillButton(title: "Shuffle", icon: "shuffle") {
+                            player.heavyRotation = false
                             player.shuffle = true
                             player.play(tracks.map { QueueItem($0) }, startAt: Int.random(in: 0..<max(tracks.count, 1)), context: playlist.title)
                         }

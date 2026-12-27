@@ -19,6 +19,10 @@ final class AccentStore: ObservableObject {
     var neutral = !((UserDefaults.standard.object(forKey: "albumColours") as? Bool) ?? true) {
         didSet { apply(lastPicked) }
     }
+    /// Deep Water, Lineup, Mixtape: one fixed colour, whatever the cover.
+    var fixed: Color? = AppLook.current.accent {
+        didSet { apply(lastPicked) }
+    }
 
     func update(artURL: String?) {
         guard let artURL, artURL != currentURL else {
@@ -38,7 +42,10 @@ final class AccentStore: ObservableObject {
     private func apply(_ ui: UIColor?) {
         lastPicked = ui
         withAnimation(.easeInOut(duration: 0.6)) {
-            if neutral {
+            if let fixed {
+                color = fixed
+                tint = fixed.opacity(0.22)
+            } else if neutral {
                 color = Color(white: 0.9)
                 tint = Color(white: 0.5).opacity(0.18)
             } else if let ui {

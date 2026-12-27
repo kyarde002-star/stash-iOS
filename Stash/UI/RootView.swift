@@ -47,7 +47,9 @@ struct RootView: View {
             }
             .animation(.easeInOut(duration: 0.2), value: router.toast)
         }
-        .background(Palette.background(settings).ignoresSafeArea())
+        .background { AppBackdrop().ignoresSafeArea() }
+        // A new look redraws every screen at once.
+        .id(settings.look)
         .dynamicTypeSize(Self.typeSize(settings.uiScale))
         .onAppear {
             guard !openedOnce else { return }
@@ -109,7 +111,7 @@ struct StashTabBar: View {
                             .frame(width: 54, height: 30)
                             .background(router.selectedTab == tab ? Palette.cardRaised : .clear, in: Capsule())
                         if router.selectedTab == tab {
-                            Text(label).font(.caption2)
+                            Text(label).lookLabel(.caption2, size: 11)
                         }
                     }
                     .foregroundStyle(router.selectedTab == tab ? Color.white : Palette.secondary)

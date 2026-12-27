@@ -159,6 +159,7 @@ struct LibraryView: View {
             Button {
                 let list = songs
                 guard !list.isEmpty else { return }
+                player.heavyRotation = false
                 player.shuffle = true
                 player.play(list.map(QueueItem.init), startAt: Int.random(in: 0..<list.count), context: tab.rawValue)
             } label: { Image(systemName: "shuffle") }
@@ -205,11 +206,12 @@ struct TrackGroupView: View {
     var body: some View {
         List {
             VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(.title.weight(.bold))
+                Text(title).lookTitle(.title.weight(.bold), size: 28)
                 Text(subtitle).foregroundStyle(Palette.secondary)
                 HStack(spacing: 10) {
                     PillButton(title: "Play All", icon: "play.fill", filled: true) { player.shuffle = false; player.play(tracks.map(QueueItem.init), context: title) }
                     PillButton(title: "Shuffle", icon: "shuffle") {
+                        player.heavyRotation = false
                         player.shuffle = true
                         player.play(tracks.map(QueueItem.init), startAt: Int.random(in: 0..<max(tracks.count, 1)), context: title)
                     }

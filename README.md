@@ -51,6 +51,32 @@ The project's shared Tidal relay and the JioSaavn fallback were not ported. Both
 - **Auto-sync** runs when you open the app, at most once every 6 hours, rather than on a schedule.
 - **Sign-in** happens in an in-app web view that uses a fresh, private browser session each time. If Google refuses to sign you in there, use **Paste cookie** (Settings › Accounts), the same fallback the Android README describes.
 
+## 0.9.1: Looks
+
+Settings › Appearance › Look: **Classic** (default), **Deep Water**, **Lineup** or **Mixtape**.
+The three new looks are always dark and keep one fixed colour for buttons, the playing song and the
+line being sung; album covers show as they are. Nothing in them moves, so no battery cost.
+
+- **Deep Water:** near-black navy, light falling from the top, a few bubble rings, cyan.
+- **Lineup:** black and hot pink with a lineup height chart behind every screen (the lines stop at the
+  last height mark); titles in tall raised capitals and tab labels in the same font; the playing song
+  is a solid pink bar.
+- **Mixtape:** a city at night: grain, an olive glow from below, yellow street lamps, a heart-rate line
+  along the bottom; mustard highlights, gold titles; the playing song is a solid yellow bar.
+- Code: `UI/Looks.swift` (looks, colours, backdrops, title/label styles), `UI/DeepWater.swift`.
+  Font: Big Shoulders Display (SIL Open Font License), `Resources/Fonts`, registered in `UIAppFonts`.
+- The first 0.9.1 build's Deep Water switch carries over.
+
+## 0.9: Heavy Rotation
+
+- **Heavy Rotation**, a third state of the shuffle button in Now Playing (off → shuffle → Heavy Rotation,
+  orange with a flame), and a flame button on playlist pages: a shuffle where the songs you've played
+  most come up more often. Every song still plays once; play counts weight a random order
+  (Efraimidis–Spirakis), so a song played 40 times nearly always lands near the top and unplayed songs
+  are still mixed in. The other Shuffle buttons stay a plain shuffle.
+- Matches Stash for Windows 0.9.0 (which also gets Heavy Rotation, plus a ··· menu for the playing song
+  with the same options as this Now Playing menu).
+
 ## 0.8.1: Wrong lyrics?
 
 - A flag button beside Translate / Romanize (and **Wrong lyrics…** in the Now Playing ··· menu) lists

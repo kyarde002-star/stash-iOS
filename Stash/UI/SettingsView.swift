@@ -980,9 +980,33 @@ struct AppearanceView: View {
 
     var body: some View {
         SettingsPage(title: "Appearance") {
+            CardSection(title: "Look") {
+                VStack(alignment: .leading, spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(AppLook.allCases) { look in
+                            Button { settings.look = look } label: {
+                                HStack(spacing: 8) {
+                                    Circle().fill(look.accent ?? Color(white: 0.85)).frame(width: 12, height: 12)
+                                    Text(look.label).font(.subheadline.weight(.semibold))
+                                    Spacer(minLength: 0)
+                                    if settings.look == look { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
+                                }
+                                .padding(.horizontal, 12).padding(.vertical, 11)
+                                .foregroundStyle(settings.look == look ? Color.black : .white)
+                                .background(settings.look == look ? Color.white.opacity(0.9) : Palette.cardRaised, in: RoundedRectangle(cornerRadius: 11))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(settings.look == look ? .isSelected : [])
+                        }
+                    }
+                    Text(settings.look.about).font(.caption).foregroundStyle(Palette.secondary)
+                }
+                .padding(14)
+            }
             CardSection(title: "Theme") {
                 SegmentedPill(options: [(AppTheme.dark, "Dark"), (.light, "Light"), (.system, "System")], selection: themeBinding)
                     .padding(10)
+                    .disabled(settings.look != .classic).opacity(settings.look != .classic ? 0.4 : 1)
                 RowDivider()
                 SettingRow(title: "Pure black (AMOLED)", subtitle: "Black backgrounds in dark theme") {
                     Toggle("", isOn: $settings.pureBlack).labelsHidden()
@@ -994,6 +1018,7 @@ struct AppearanceView: View {
                     SegmentedPill(options: [(true, "Follow the song"), (false, "Neutral")], selection: $settings.albumColours)
                 }
                 .padding(14)
+                .disabled(settings.look != .classic).opacity(settings.look != .classic ? 0.4 : 1)
             }
             CardSection(title: "Search") {
                 SettingRow(title: "Moods & genres in Search", subtitle: "Tiles to browse before you type") {

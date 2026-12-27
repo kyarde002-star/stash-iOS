@@ -20,7 +20,7 @@ enum Backup {
 
     /// Setting keys that travel in a backup (no logins: those live in the Keychain anyway).
     private static let settingKeys = [
-        "theme", "pureBlack", "albumColours", "moodsInSearch", "uiScale", "ambientMotion", "ambientStyle", "titleAlignment",
+        "theme", "look", "deepWater", "pureBlack", "albumColours", "moodsInSearch", "uiScale", "ambientMotion", "ambientStyle", "titleAlignment",
         "titleButton", "fullArtZoom", "fullArtPan", "fullArtBlend", "openOn", "playerArtStyle", "showTicker",
         "offlineMode", "lossless", "wifiQuality", "cellularQuality", "streamOnCellular", "dataSaver",
         "downloadQuality", "flacQuality", "downloadOnCellular", "upgradeToFlac", "lossyFallback", "fillTags",

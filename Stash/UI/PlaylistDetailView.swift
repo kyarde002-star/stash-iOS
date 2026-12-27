@@ -28,7 +28,7 @@ struct PlaylistDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HeroHeader(artURL: playlist.artURL, localFile: playlist.customCoverURL, height: 420)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(playlist.name).font(.title.weight(.bold))
+                    Text(playlist.name).lookTitle(.title.weight(.bold), size: 28)
                     HStack(spacing: 6) {
                         SourceDot(source: playlist.musicSource)
                         Text(playlist.subtitle ?? playlist.musicSource.label)
@@ -44,8 +44,20 @@ struct PlaylistDetailView: View {
                             play(tracks, at: 0)
                         }
                         PillButton(title: "Shuffle", icon: "shuffle") {
+                            player.heavyRotation = false
                             player.shuffle = true
                             play(tracks, at: Int.random(in: 0..<max(tracks.count, 1)))
+                        }
+                        // Heavy Rotation: shuffle with your most-played songs coming up more.
+                        CircleIconButton(systemName: "flame") {
+                            player.heavyRotation = true
+                            let counts = PlayerEngine.playCounts(Set(tracks.map(\.key)))
+                            // Start on a song picked the same weighted way.
+                            let keys = tracks.map { pow(Double.random(in: Double.ulpOfOne..<1), 1 / (1 + Double(counts[$0.key] ?? 0))) }
+                            let start = keys.indices.max { keys[$0] < keys[$1] } ?? 0
+                            play(tracks, at: start)
+                            UIRouter.shared.showToast(counts.isEmpty ? "Heavy Rotation: no plays here yet, so it's a normal shuffle for now"
+                                                                     : "Heavy Rotation: your most-played songs come up more")
                         }
                         Spacer(minLength: 0)
                         CircleIconButton(systemName: "magnifyingglass") { withAnimation { searching.toggle(); if !searching { filter = "" } } }

@@ -3,15 +3,32 @@ import SwiftData
 
 /// Colours and building blocks matched to the Android app's dark UI.
 enum Palette {
-    static let card = Color(white: 0.07)
-    static let cardRaised = Color(white: 0.10)
-    static let stroke = Color.white.opacity(0.07)
-    static let skeleton = Color(white: 0.09)
-    static let secondary = Color.white.opacity(0.55)
-    static let tertiary = Color.white.opacity(0.35)
-    static let sheet = Color(red: 0.11, green: 0.11, blue: 0.16)
+    // Deep Water (the default) swaps in its blues; Classic keeps the greys.
+    static var card: Color { pick(Color(white: 0.07), Water.card, Lineup.card, Mixtape.card) }
+    static var cardRaised: Color { pick(Color(white: 0.10), Water.cardRaised, Lineup.cardRaised, Mixtape.cardRaised) }
+    static var stroke: Color { pick(Color.white.opacity(0.07), Water.stroke, Color.white.opacity(0.08), Color.white.opacity(0.08)) }
+    static var skeleton: Color { pick(Color(white: 0.09), Water.cardRaised, Lineup.cardRaised, Mixtape.cardRaised) }
+    static var secondary: Color { pick(Color.white.opacity(0.55), Water.secondary, Lineup.secondary, Mixtape.secondary) }
+    static var tertiary: Color { pick(Color.white.opacity(0.35), Water.secondary.opacity(0.7), Lineup.secondary.opacity(0.7), Mixtape.secondary.opacity(0.7)) }
+    static var sheet: Color { pick(Color(red: 0.11, green: 0.11, blue: 0.16), Water.sheet, Lineup.sheet, Mixtape.sheet) }
+
+    /// The colour for the look in use: Classic, Deep Water, Lineup, Mixtape.
+    private static func pick(_ classic: Color, _ water: Color, _ lineup: Color, _ mixtape: Color) -> Color {
+        switch AppLook.current {
+        case .classic: return classic
+        case .deepWater: return water
+        case .lineup: return lineup
+        case .mixtape: return mixtape
+        }
+    }
 
     @MainActor static func background(_ settings: AppSettings) -> Color {
+        switch settings.look {
+        case .deepWater: return Water.ground
+        case .lineup: return Lineup.ground
+        case .mixtape: return Mixtape.ground
+        case .classic: break
+        }
         switch settings.theme {
         case .black, .dark: return settings.pureBlack ? .black : Color(white: 0.07)
         case .light, .system: return Color(uiColor: .systemBackground)
@@ -432,7 +449,7 @@ private struct ScreenBackground: ViewModifier {
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.dockHeight) private var dock
     func body(content: Content) -> some View {
-        content.background(Palette.background(settings).ignoresSafeArea())
+        content.background { AppBackdrop().ignoresSafeArea() }
             .scrollContentBackground(.hidden)
             .contentMargins(.bottom, dock, for: .scrollContent)
     }

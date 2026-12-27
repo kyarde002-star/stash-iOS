@@ -14,22 +14,24 @@ struct TrackRow: View {
     var body: some View {
         let isCurrent = player.current?.key == track.key
         let unavailable = settings.offlineMode && !track.isDownloaded
+        // Lineup, Mixtape: the song that's on is a solid bar in the look's colour.
+        let onFill = isCurrent && settings.look.fillsCurrentRow
         HStack(spacing: 12) {
             if showArt { Artwork(url: track.artURL, size: 46, corner: 4) }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(track.title)
-                        .foregroundStyle(isCurrent ? accent.color : .primary)
+                        .foregroundStyle(isCurrent ? (settings.look.fillsCurrentRow ? settings.look.ink : accent.color) : .primary)
                         .lineLimit(1)
                     if track.explicit == true {
                         Image(systemName: "e.square.fill").font(.caption2).foregroundStyle(Palette.tertiary)
                     }
                 }
-                Text(track.artist).font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
+                Text(track.artist).font(.caption).foregroundStyle(onFill ? settings.look.ink.opacity(0.75) : Palette.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             Text((Double(track.durationMs) / 1000).clock)
-                .font(.caption.monospacedDigit()).foregroundStyle(Palette.secondary)
+                .font(.caption.monospacedDigit()).foregroundStyle(onFill ? settings.look.ink.opacity(0.75) : Palette.secondary)
             SourceDot(source: track.musicSource)
             StreamStateIcon(track: track).frame(width: 30)
             Menu { TrackMenu(track: track) } label: {
@@ -38,6 +40,10 @@ struct TrackRow: View {
             }
         }
         .opacity(unavailable ? 0.4 : 1)
+        .padding(.horizontal, onFill ? 8 : 0)
+        .background {
+            if onFill, let fill = settings.look.accent { RoundedRectangle(cornerRadius: 10).fill(fill) }
+        }
         .contentShape(Rectangle())
         .onTapGesture { if !unavailable { onTap() } }
         .contextMenu { TrackMenu(track: track) }

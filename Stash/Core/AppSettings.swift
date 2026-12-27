@@ -176,6 +176,11 @@ final class AppSettings: ObservableObject {
 
     // Appearance (Android's Appearance page)
     @AppStorage("pureBlack") var pureBlack = true
+    /// Settings › Appearance › Look: Classic (default), Deep Water, Lineup or Mixtape.
+    @AppStorage("look") var look: AppLook = AppLook.initial {
+        didSet { AccentStore.shared.fixed = look.accent }
+    }
+    var deepWater: Bool { look == .deepWater }
     @AppStorage("albumColours") var albumColours = true {
         didSet { AccentStore.shared.neutral = !albumColours }
     }
@@ -215,6 +220,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("lastSyncAt") var lastSyncAt: Double = 0
 
     var colorScheme: ColorScheme? {
+        if look != .classic { return .dark }
         switch theme {
         case .system: return nil
         case .light: return .light
