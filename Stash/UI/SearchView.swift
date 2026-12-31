@@ -1,8 +1,41 @@
 import SwiftUI
 import SwiftData
 
+struct SearchSuggestions: Sendable {
+    var queries: [String] = []
+    var songs: [RemoteTrack] = []
+    var artists: [RemoteArtist] = []
+}
+
 @MainActor
 final class SearchModel: ObservableObject {
+    @Published var suggestions = SearchSuggestions()
+    @Published var recent: [String] = UserDefaults.standard.stringArray(forKey: "recentSearches") ?? []
+    private var suggestTask: Task<Void, Never>?
+
+    func suggest(_ raw: String) {
+        suggestTask?.cancel()
+        let q = raw.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { suggestions = SearchSuggestions(); return }
+        suggestTask = Task {
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !Task.isCancelled, let found = try? await YTMusicClient.shared.suggestions(q), !Task.isCancelled else { return }
+            suggestions = found
+        }
+    }
+
+    func remember(_ raw: String) {
+        let q = raw.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        recent = Array(([q] + recent.filter { $0.caseInsensitiveCompare(q) != .orderedSame }).prefix(8))
+        UserDefaults.standard.set(recent, forKey: "recentSearches")
+    }
+
+    func forget(_ q: String) {
+        recent.removeAll { $0 == q }
+        UserDefaults.standard.set(recent, forKey: "recentSearches")
+    }
+
     @Published var moods: [MoodTile] = []
     @Published var genres: [MoodTile] = []
     @Published var songs: [RemoteTrack] = []
@@ -66,7 +99,9 @@ struct SearchView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 searchBar
-                if query.trimmingCharacters(in: .whitespaces).count < 2 {
+                if focused && !(query.trimmingCharacters(in: .whitespaces).isEmpty && model.recent.isEmpty) {
+                    suggestionList
+                } else if query.trimmingCharacters(in: .whitespaces).count < 2 {
                     if settings.moodsInSearch {
                         tiles("Moods & moments", model.moods)
                         tiles("Genres", model.genres)
@@ -81,7 +116,7 @@ struct SearchView: View {
         .screenBackground()
         .toolbar(.hidden, for: .navigationBar)
         .task { await model.loadTiles() }
-        .onChange(of: query) { _, q in model.search(q) }
+        .onChange(of: query) { _, q in model.search(q); model.suggest(q) }
     }
 
     private var searchBar: some View {
@@ -92,7 +127,7 @@ struct SearchView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
-                .onSubmit { model.search(query, delay: 0) }
+                .onSubmit { model.remember(query); model.search(query, delay: 0) }
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.tertiary) }
             }
@@ -100,6 +135,86 @@ struct SearchView: View {
         .padding(.horizontal, 16).padding(.vertical, 13)
         .background(Palette.card, in: Capsule())
         .padding(.horizontal, 18)
+    }
+
+    /// While you type, like Spotify: ways to finish the search (↖ fills the box without searching),
+    /// your own songs, then YouTube Music's top songs and artists. Empty box: recent searches.
+    @ViewBuilder
+    private var suggestionList: some View {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        VStack(alignment: .leading, spacing: 0) {
+            if q.isEmpty {
+                if !model.recent.isEmpty {
+                    Text("Recent searches").font(.headline).padding(.horizontal, 18).padding(.bottom, 6)
+                    ForEach(model.recent, id: \.self) { r in
+                        suggestionRow(r, icon: "clock.arrow.circlepath") {
+                            Button { model.forget(r) } label: { Image(systemName: "xmark").foregroundStyle(Palette.secondary) }
+                                .buttonStyle(.plain).accessibilityLabel("Remove \(r)")
+                        }
+                    }
+                }
+            } else {
+                suggestionRow(q, icon: "magnifyingglass") { EmptyView() }
+                ForEach(model.suggestions.queries.filter { $0.caseInsensitiveCompare(q) != .orderedSame }, id: \.self) { s in
+                    suggestionRow(s, icon: "magnifyingglass") {
+                        Button { query = s } label: { Image(systemName: "arrow.up.left").foregroundStyle(Palette.secondary) }
+                            .buttonStyle(.plain).accessibilityLabel("Fill in \(s)")
+                    }
+                }
+                ForEach(Array(libraryHits.prefix(2).enumerated()), id: \.offset) { i, t in
+                    TrackRow(track: t) { model.remember(q); focused = false; player.play(libraryHits.map(QueueItem.init), startAt: i, context: "Search") }
+                        .padding(.horizontal, 18)
+                }
+                ForEach(Array(model.suggestions.songs.enumerated()), id: \.offset) { i, r in
+                    RemoteTrackRow(track: r) { model.remember(q); focused = false; player.play(model.suggestions.songs.map { QueueItem($0) }, startAt: i, context: "Search: \(q)") }
+                        .padding(.horizontal, 18)
+                }
+                ForEach(model.suggestions.artists) { a in
+                    NavigationLink { ArtistView(artist: a) } label: {
+                        HStack(spacing: 12) {
+                            Artwork(url: a.artURL, size: 48, corner: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(a.name).font(.body)
+                                Text("Artist").font(.caption).foregroundStyle(Palette.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 18).padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .simultaneousGesture(TapGesture().onEnded { model.remember(q) })
+                }
+            }
+        }
+    }
+
+    private func suggestionRow<Accessory: View>(_ text: String, icon: String, @ViewBuilder accessory: () -> Accessory) -> some View {
+        HStack(spacing: 14) {
+            Button {
+                query = text
+                model.remember(text)
+                focused = false
+                model.search(text, delay: 0)
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: icon).foregroundStyle(Palette.secondary).frame(width: 28)
+                    highlighted(text).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            accessory()
+        }
+        .padding(.horizontal, 18).padding(.vertical, 11)
+    }
+
+    /// What you typed plain, the rest bold, as search boxes do.
+    private func highlighted(_ text: String) -> Text {
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty, text.lowercased().hasPrefix(typed.lowercased()), text.count > typed.count else { return Text(text) }
+        return Text(String(text.prefix(typed.count))) + Text(String(text.dropFirst(typed.count))).bold()
     }
 
     @ViewBuilder

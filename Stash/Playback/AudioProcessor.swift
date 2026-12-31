@@ -59,6 +59,44 @@ final class AudioEffects: @unchecked Sendable {
     }
 }
 
+/// How loud one playing song is right now, measured in the effects tap, for AutoMix: it
+/// notices when a song fades out or goes quiet at the end, so the next one can start there.
+final class LevelMeter: @unchecked Sendable {
+    private var lock = os_unfair_lock()
+    private var shortDb = -100.0      // the last ~0.4 s
+    private var bodySum = 0.0         // the song's usual level, time-weighted, quiet parts left out
+    private var bodyFrames = 0.0
+    private var quietFrames = 0.0     // how long it's been well under its usual level
+    private var rate = 44_100.0
+
+    /// On the audio thread: one buffer's RMS.
+    func feed(rms: Float, frames: Int, sampleRate: Double) {
+        let db = 20 * log10(max(Double(rms), 1e-6))
+        os_unfair_lock_lock(&lock)
+        rate = sampleRate
+        let f = Double(frames)
+        let a = min(1, f / (sampleRate * 0.4))
+        shortDb = shortDb < -99 ? db : shortDb + (db - shortDb) * a
+        if shortDb > -50 { bodySum += shortDb * f; bodyFrames += f }
+        let body = bodyFrames > 0 ? bodySum / bodyFrames : 0
+        // Only after 20 s of music, and 6 dB under the song's usual level: a real wind-down.
+        if bodyFrames > sampleRate * 20, shortDb < body - 6 { quietFrames += f } else { quietFrames = 0 }
+        os_unfair_lock_unlock(&lock)
+    }
+
+    /// Seconds the song has been winding down (0 while it's still going).
+    var quietSeconds: Double {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        return quietFrames / rate
+    }
+
+    /// The meter for each item that has the effects tap (none for HLS). Main thread only.
+    @MainActor private static let meters = NSMapTable<AVPlayerItem, LevelMeter>.weakToStrongObjects()
+    @MainActor static func register(_ meter: LevelMeter, for item: AVPlayerItem) { meters.setObject(meter, forKey: item) }
+    @MainActor static func meter(for item: AVPlayerItem?) -> LevelMeter? { item.flatMap { meters.object(forKey: $0) } }
+}
+
 /// RBJ cookbook biquad coefficients (normalised by a0), run by vDSP.
 private struct Biquad {
     var b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0
@@ -74,6 +112,18 @@ private struct Biquad {
         f.b2 = (1 - alpha * a) / a0
         f.a1 = (-2 * cos(w)) / a0
         f.a2 = (1 - alpha / a) / a0
+        return f
+    }
+
+    static func lowpass(freq: Double, q: Double, rate: Double) -> Biquad {
+        let w = 2 * Double.pi * min(freq, rate * 0.45) / rate
+        let alpha = sin(w) / (2 * q), a0 = 1 + alpha
+        var f = Biquad()
+        f.b0 = (1 - cos(w)) / 2 / a0
+        f.b1 = (1 - cos(w)) / a0
+        f.b2 = f.b0
+        f.a1 = (-2 * cos(w)) / a0
+        f.a2 = (1 - alpha) / a0
         return f
     }
 
@@ -111,6 +161,13 @@ final class TapState: @unchecked Sendable {
     /// One delay line per channel: 2 * sections + 2 floats each.
     private var delays: [[Float]] = []
 
+    let meter = LevelMeter()
+    /// Mix transition moves (filter sweep, bass hand-over) for this item.
+    let fx = TransitionFX()
+    private var fxLP = Biquad(), fxBass = Biquad()
+    private var fxKey = (lp: 22_000.0, bass: 0.0)
+    private var fxState: [[Double]] = []
+
     init(itemGainDb: Double) { self.itemGainDb = itemGainDb }
 
     deinit { if let setup { vDSP_biquad_DestroySetup(setup) } }
@@ -120,6 +177,8 @@ final class TapState: @unchecked Sendable {
         channels = Int(max(format.mChannelsPerFrame, 1))
         isFloat = format.mFormatFlags & kAudioFormatFlagIsFloat != 0 && format.mBitsPerChannel == 32
         builtVersion = -1
+        fxState = Array(repeating: [0, 0, 0, 0], count: channels)
+        fxKey = (22_000, 0)
     }
 
     private func rebuild(_ s: AudioEffects.Snapshot) {
@@ -149,8 +208,21 @@ final class TapState: @unchecked Sendable {
         guard isFloat, frames > 0 else { return }
         let s = AudioEffects.shared.snapshot()
         if s.version != builtVersion { rebuild(s) }
-        guard active else { return }
         let buffers = UnsafeMutableAudioBufferListPointer(list)
+        if let first = buffers.first, let raw = first.mData, first.mDataByteSize > 0 {
+            var rms: Float = 0
+            vDSP_rmsqv(raw.assumingMemoryBound(to: Float.self), 1, &rms,
+                       vDSP_Length(Int(first.mDataByteSize) / MemoryLayout<Float>.size))
+            meter.feed(rms: rms, frames: frames, sampleRate: sampleRate)
+        }
+        let v = fx.values
+        let lpOn = v.lowpassHz < 20_000, bassOn = abs(v.bassDb) > 0.1
+        guard active || lpOn || bassOn else { return }
+        if v.lowpassHz != fxKey.lp || v.bassDb != fxKey.bass {
+            fxKey = (v.lowpassHz, v.bassDb)
+            fxLP = .lowpass(freq: v.lowpassHz, q: 0.707, rate: sampleRate)
+            fxBass = .lowShelf(freq: 180, gainDb: v.bassDb, rate: sampleRate)
+        }
         let interleaved = buffers.count == 1 && channels > 1
         var g = gain
         var low: Float = -1, high: Float = 1
@@ -175,9 +247,36 @@ final class TapState: @unchecked Sendable {
                     }
                 }
             }
+            if (lpOn || bassOn), !fxState.isEmpty {
+                if interleaved {
+                    for ch in 0..<min(channels, fxState.count) {
+                        runFX(samples + ch, stride: channels, frames: count / channels, channel: ch, lp: lpOn, bass: bassOn)
+                    }
+                } else {
+                    runFX(samples, stride: 1, frames: count, channel: min(b, fxState.count - 1), lp: lpOn, bass: bassOn)
+                }
+            }
             if g != 1 { vDSP_vsmul(samples, 1, &g, samples, 1, vDSP_Length(count)) }
             vDSP_vclip(samples, 1, &low, &high, samples, 1, vDSP_Length(count))
         }
+    }
+}
+
+extension TapState {
+    /// The transition filters, one sample at a time with their state kept between buffers
+    /// (coefficients can change every buffer during a sweep without clicks).
+    fileprivate func runFX(_ p: UnsafeMutablePointer<Float>, stride st: Int, frames n: Int, channel ch: Int, lp: Bool, bass: Bool) {
+        var s = fxState[ch]
+        let L = fxLP, B = fxBass
+        var i = 0
+        for _ in 0..<n {
+            var x = Double(p[i])
+            if lp { let y = L.b0 * x + s[0]; s[0] = L.b1 * x - L.a1 * y + s[1]; s[1] = L.b2 * x - L.a2 * y; x = y }
+            if bass { let y = B.b0 * x + s[2]; s[2] = B.b1 * x - B.a1 * y + s[3]; s[3] = B.b2 * x - B.a2 * y; x = y }
+            p[i] = Float(x)
+            i += st
+        }
+        fxState[ch] = s
     }
 }
 
@@ -208,7 +307,11 @@ enum AudioProcessor {
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
         mix.inputParameters = [params]
-        await MainActor.run { item.audioMix = mix }
+        await MainActor.run {
+            item.audioMix = mix
+            LevelMeter.register(state.meter, for: item)
+            TransitionFX.register(state.fx, for: item)
+        }
         return true
     }
 }

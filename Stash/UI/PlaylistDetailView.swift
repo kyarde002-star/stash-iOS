@@ -17,6 +17,8 @@ struct PlaylistDetailView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmDelete = false
+    @State private var showMix = false
+    @ObservedObject private var mixes = MixStore.shared
 
     var body: some View {
         let tracks = playlist.orderedTracks
@@ -59,6 +61,16 @@ struct PlaylistDetailView: View {
                             UIRouter.shared.showToast(counts.isEmpty ? "Heavy Rotation: no plays here yet, so it's a normal shuffle for now"
                                                                      : "Heavy Rotation: your most-played songs come up more")
                         }
+                        // Mix: transitions between the songs, picked per pair.
+                        Button { showMix = true } label: {
+                            Label("Mix", systemImage: "slider.horizontal.3")
+                                .font(.system(size: 14, weight: .semibold))
+                                .padding(.horizontal, 12).frame(height: 40)
+                                .foregroundStyle(mixes.isOn(playlist.key) ? Color.black : Color.primary)
+                                .background(mixes.isOn(playlist.key) ? Color.white : Palette.cardRaised,
+                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
                         Spacer(minLength: 0)
                         CircleIconButton(systemName: "magnifyingglass") { withAnimation { searching.toggle(); if !searching { filter = "" } } }
                         if let url = playlist.shareURL {
@@ -146,6 +158,7 @@ struct PlaylistDetailView: View {
                 coverItem = nil
             }
         }
+        .sheet(isPresented: $showMix) { MixSheet(playlist: playlist) }
         .alert("Rename playlist", isPresented: $renaming) {
             TextField("Name", text: $newName)
             Button("Save") { if !newName.isEmpty { playlist.name = newName } }
@@ -158,7 +171,8 @@ struct PlaylistDetailView: View {
 
     private func play(_ tracks: [Track], at index: Int) {
         playlist.lastPlayed = Date()
-        player.play(tracks.map(QueueItem.init), startAt: index, context: playlist.name)
+        player.play(tracks.map(QueueItem.init), startAt: index, context: playlist.name,
+                    mixKey: mixes.isOn(playlist.key) ? playlist.key : nil)
     }
 
     @ViewBuilder

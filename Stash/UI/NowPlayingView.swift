@@ -408,6 +408,7 @@ private struct AmbientBackground: View {
         case .deepWater: WaterBackdrop(strong: !dimmed).ignoresSafeArea()
         case .lineup: LineupBackdrop(strong: !dimmed).ignoresSafeArea()
         case .mixtape: MixtapeBackdrop(strong: true).ignoresSafeArea()
+        case .liveWire: LiveWireBackdrop(strong: true).ignoresSafeArea()
         case .classic: classic
         }
     }

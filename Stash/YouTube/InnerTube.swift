@@ -4,7 +4,7 @@ import Foundation
 /// WEB_REMIX (music.youtube.com) carries the signed-in session for library reads; the
 /// iOS/VR clients are keyless and are used only to ask for playable audio.
 enum InnerTubeVariant: CaseIterable {
-    case webRemix, ios, androidVR, visionOS, web
+    case webRemix, ios, androidVR, visionOS, web, iosProducer
 
     var clientName: String {
         switch self {
@@ -12,6 +12,7 @@ enum InnerTubeVariant: CaseIterable {
         case .ios: return "IOS"
         case .androidVR: return "ANDROID_VR"
         case .visionOS: return "VISIONOS"
+        case .iosProducer: return "IOS_PRODUCER"
         case .web: return "WEB"
         }
     }
@@ -22,9 +23,11 @@ enum InnerTubeVariant: CaseIterable {
             f.locale = Locale(identifier: "en_US_POSIX")
             f.dateFormat = "yyyyMMdd"
             return "1.\(f.string(from: Date())).01.00"
-        case .ios: return "21.02.3"
-        case .androidVR: return "1.60.19"
-        case .visionOS: return "0.1"
+        // Matching yt-dlp 2026.12.12.
+        case .ios: return "21.26.4"
+        case .androidVR: return "1.65.10"
+        case .visionOS: return "1.02"
+        case .iosProducer: return "0.147.945"
         case .web: return "2.20251201.01.00"
         }
     }
@@ -34,15 +37,17 @@ enum InnerTubeVariant: CaseIterable {
         case .ios: return "5"
         case .androidVR: return "28"
         case .visionOS: return "101"
+        case .iosProducer: return "92"
         case .web: return "1"
         }
     }
     var userAgent: String {
         switch self {
         case .webRemix, .web: return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        case .ios: return "com.google.ios.youtube/21.02.3 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-        case .androidVR: return "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220705.001.B1) gzip"
-        case .visionOS: return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        case .ios: return "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+        case .androidVR: return "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        case .visionOS: return "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+        case .iosProducer: return "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         }
     }
     var apiBase: String {
@@ -53,7 +58,8 @@ enum InnerTubeVariant: CaseIterable {
         case .webRemix, .web: return [:]
         case .ios: return ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"]
         case .androidVR: return ["deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L", "androidSdkVersion": 32]
-        case .visionOS: return ["deviceMake": "Apple", "deviceModel": "RealityDevice14,1", "osName": "visionOS", "osVersion": "1.3.21O771"]
+        case .visionOS: return ["deviceMake": "Apple", "deviceModel": "RealityDevice17,1", "osName": "visionOS", "osVersion": "26.5.23O471"]
+        case .iosProducer: return ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"]
         }
     }
 }
@@ -111,6 +117,12 @@ actor InnerTubeClient {
         var body: JSONObject = ["context": context(.webRemix), "query": query]
         if let params { body["params"] = params }
         return try await execute("search", body: body, variant: .webRemix, sendLogin: false)
+    }
+
+    /// What YouTube Music's own search box suggests as you type.
+    func suggestions(_ input: String) async throws -> JSONObject {
+        try await execute("music/get_search_suggestions", body: ["context": context(.webRemix), "input": input],
+                          variant: .webRemix, sendLogin: false)
     }
 
     /// Plain YouTube search (www.youtube.com, WEB client): finds uploads YouTube Music doesn't list.

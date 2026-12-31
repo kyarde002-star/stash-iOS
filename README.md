@@ -51,6 +51,64 @@ The project's shared Tidal relay and the JioSaavn fallback were not ported. Both
 - **Auto-sync** runs when you open the app, at most once every 6 hours, rather than on a schedule.
 - **Sign-in** happens in an in-app web view that uses a fresh, private browser session each time. If Google refuses to sign you in there, use **Paste cookie** (Settings › Accounts), the same fallback the Android README describes.
 
+## 0.9.5.2: Finding special versions
+
+"Find a better match" can now find re-recordings and special editions that share the original's
+song name and differ only by album (Stray Kids' SKZ2020, Japanese editions, OT8 versions): words
+beyond the song's name in your search ("skz2020") also look up albums, and their song with the
+same name is listed first. Every version shows its album. Search rows that say "67M plays" where
+the album used to be no longer store the play count as the album. In Stash for Windows, Enter in
+the match search now searches instead of closing the box.
+
+## 0.9.5.1: Search suggestions
+
+While you type in Search, a list like Spotify's: ways to finish the search (from YouTube Music's
+own suggestions, `music/get_search_suggestions`; ↖ fills one into the box without searching),
+matching songs in your library, then YouTube Music's top songs and artists. Tap Search or a
+suggestion for the full results. With the box empty it shows your recent searches (× removes one).
+Stash for Windows 0.9.5.1 has the same as a drop-down under the search box, with ↑/↓ and Enter.
+
+## 0.9.5: Mix
+
+**Mix** on a playlist (the Mix button next to Play All / Shuffle): pick the transition for each
+pair of songs (Auto, Fade, Rise, Blend, Cut) and how long it lasts. Playing the playlist in
+order then runs them; shuffle plays normally. Fade is an equal-power crossfade; Blend keeps both
+songs at full volume and swaps the basslines halfway; Rise filters the outgoing song away
+(low-pass sweep) and hands the bass over at the end; Cut switches halfway. Auto starts when the
+song winds down, as AutoMix does. The filter and bass moves run in the effects tap
+(`Playback/MixTransitions.swift`), so songs without one (HLS) get the volume moves only.
+
+Stash for Windows 0.9.5 has the full version: tempo, beat grid and key (Camelot) for every song,
+lengths in bars, beat-matching, Volume / EQ / Effects controls and a waveform editor. The iPhone
+version leaves out tempo, key and beat-matching, which would need the player rebuilt on
+AVAudioEngine.
+
+## 0.9.4: AutoMix
+
+**AutoMix** (Settings › Playback) listens to each song as it plays (in the effects tap) and, in
+the last 30 seconds, notices when it winds down: a fade-out or a quiet ending, 6 dB under the
+song's usual level for over a second. The next song starts there and the two blend, for up to the
+Crossfade length (8 s with Crossfade off). A loud, sudden ending gets a short 3 s blend instead,
+so it isn't cut off. Songs from the same album played in order (shuffle off) stay gapless. HLS
+streams, which have no tap, get the plain crossfade. Crossfade and AutoMix now use equal-power
+curves, so there's no dip in loudness halfway. No beat-matching. Same in Stash for Windows 0.9.4.
+
+## 0.9.3: Fewer "not a bot" errors
+
+YouTube now asks the iPhone and Quest clients to prove they aren't bots ("Sign in to confirm you're
+not a bot"). Songs now come from the visionOS client first, which still plays without that, with
+current settings (matching yt-dlp 2026.12.12), and the YouTube Studio client for "made for kids"
+songs; iPhone and Quest are a last try. When YouTube holds a new link back for the length of a
+pre-roll ad, Stash waits that long, so a song can take a few extra seconds to start. Same fix in
+Stash for Windows 0.9.3.
+
+## 0.9.2: Live Wire
+
+A fifth look, **Live Wire**: black with a molten glow rising from the bottom, twisted barbed wire with a
+faint orange underglow, and embers; molten-orange highlights and titles, capital tab labels, and the
+playing song as a solid orange bar. The wire is a picture (`Resources/LiveWire.png`, made from the
+wire drawn on the design canvas), so it matches the Windows app. Like the other looks it doesn't move.
+
 ## 0.9.1: Looks
 
 Settings › Appearance › Look: **Classic** (default), **Deep Water**, **Lineup** or **Mixtape**.

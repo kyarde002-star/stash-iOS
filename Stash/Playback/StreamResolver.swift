@@ -210,17 +210,51 @@ actor StreamResolver {
         throw ResolveError.unavailable(lastReason ?? "it isn't available in your region")
     }
 
-    /// One video id: the iOS and VR clients are asked together, the first playable answer wins.
+    /// One video id. Since late 2026 YouTube asks the iPhone and Quest clients to prove they
+    /// aren't bots, and only the visionOS client plays without that (as in yt-dlp 2026.12.12).
+    /// So visionOS and the Studio client (for "made for kids" songs) are asked together first,
+    /// then iPhone and Quest as a last try. The first playable answer wins.
     func stream(videoId: String, forDownload: Bool = false, knownDurationMs: Int = 0) async -> StreamSource? {
-        await withTaskGroup(of: StreamSource?.self) { group in
-            for variant in [InnerTubeVariant.ios, .androidVR] {
-                group.addTask { await self.tryClient(variant, videoId: videoId, forDownload: forDownload, knownDurationMs: knownDurationMs) }
+        for round in [[InnerTubeVariant.visionOS, .iosProducer], [.ios, .androidVR]] {
+            let found = await withTaskGroup(of: StreamSource?.self) { group -> StreamSource? in
+                for variant in round {
+                    group.addTask { await self.tryClient(variant, videoId: videoId, forDownload: forDownload, knownDurationMs: knownDurationMs) }
+                }
+                for await result in group {
+                    if let result { group.cancelAll(); return result }
+                }
+                return nil
             }
-            for await result in group {
-                if let result { group.cancelAll(); return result }
-            }
-            return await self.tryClient(.visionOS, videoId: videoId, forDownload: forDownload, knownDurationMs: knownDurationMs)
+            if let found { return found }
         }
+        return nil
+    }
+
+    /// Seconds of pre-roll ads in a player answer (to the skip point when skippable), plus one.
+    /// YouTube holds new links back that long (they answer 403 until then), as yt-dlp found.
+    static func adWait(_ json: JSONObject) -> Double {
+        var renderers: [JSONObject] = []
+        for p in (json.arr("adPlacements") ?? []).objects {
+            guard p.pathStr("adPlacementRenderer", "config", "adPlacementConfig", "kind") == "AD_PLACEMENT_KIND_START",
+                  let r = p.pathObj("adPlacementRenderer", "renderer", "instreamVideoAdRenderer") else { continue }
+            renderers.append(r)
+        }
+        for s in (json.arr("adSlots") ?? []).objects {
+            guard s.pathStr("adSlotRenderer", "adSlotMetadata", "triggerEvent") == "SLOT_TRIGGER_EVENT_BEFORE_CONTENT",
+                  let content = s.pathObj("adSlotRenderer", "fulfillmentContent", "fulfilledLayout", "playerBytesAdLayoutRenderer", "renderingContent") else { continue }
+            if let r = content.obj("instreamVideoAdRenderer") { renderers.append(r) }
+            for layout in (content.pathObj("playerBytesSequentialLayoutRenderer")?.arr("sequentialLayouts") ?? []).objects {
+                if let r = layout.pathObj("playerBytesAdLayoutRenderer", "renderingContent", "instreamVideoAdRenderer") { renderers.append(r) }
+            }
+        }
+        var total = 0.0
+        for r in renderers {
+            if let skip = r.double("skipOffsetMilliseconds") { total += skip / 1000; continue }
+            if let vars = r.str("playerVars"),
+               let length = URLComponents(string: "?" + vars)?.queryItems?.last(where: { $0.name == "length_seconds" })?.value,
+               let seconds = Double(length) { total += seconds }
+        }
+        return total > 0 ? total.rounded(.up) + 1 : 0
     }
 
     private func tryClient(_ variant: InnerTubeVariant, videoId: String, forDownload: Bool, knownDurationMs: Int) async -> StreamSource? {
@@ -230,6 +264,8 @@ actor StreamResolver {
             if let why = status?.str("reason"), !why.isEmpty { reasons[videoId] = why }
             return nil
         }
+        let wait = Self.adWait(json)
+        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(min(wait, 60) * 1_000_000_000)) }
         let headers = ["User-Agent": variant.userAgent]
         let loudness = json.pathObj("playerConfig", "audioConfig")?.double("loudnessDb") ?? 0
         let gain = max(-12, min(6, -loudness))

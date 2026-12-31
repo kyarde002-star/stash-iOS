@@ -71,6 +71,8 @@ final class PlayerEngine: ObservableObject {
     }
     @Published var repeatMode: RepeatMode = .off
     @Published private(set) var contextName: String = ""
+    /// The playlist playing with Mix transitions, if any.
+    @Published private(set) var mixKey: String?
     @Published private(set) var sleepTimer: SleepTimer = .off
     /// The queue's tail came from a radio (autoplay or Start radio).
     @Published private(set) var radioName: String?
@@ -125,10 +127,11 @@ final class PlayerEngine: ObservableObject {
 
     // MARK: Queue controls
 
-    func play(_ items: [QueueItem], startAt: Int = 0, context: String = "") {
+    func play(_ items: [QueueItem], startAt: Int = 0, context: String = "", mixKey: String? = nil) {
         guard !items.isEmpty else { return }
         queue = items
         contextName = context
+        self.mixKey = mixKey
         radioName = nil
         order = Array(items.indices)
         if shuffle {
@@ -466,11 +469,50 @@ final class PlayerEngine: ObservableObject {
 
     // MARK: Crossfade
 
+    /// When to blend into the next song, and for how long (nil: not yet).
+    ///
+    /// Crossfade alone: a fixed blend over the last few seconds. AutoMix: songs from the same
+    /// album played in order stay gapless; otherwise it listens for the song winding down (a
+    /// fade-out, a quiet ending) and starts the next one there, blending for up to the
+    /// Crossfade length (8 s with Crossfade off). A loud, sudden ending gets a short 3 s blend
+    /// so it isn't cut off. Songs AutoMix can't hear (HLS streams) get the plain crossfade.
+    private func blendLength(into next: QueueItem, forceAuto: Bool = false) -> Double? {
+        let s = AppSettings.shared
+        let longest = s.crossfade ? s.crossfadeSeconds : 8
+        guard s.automix || forceAuto else {
+            return s.crossfade && duration > longest * 2 && remaining <= longest ? remaining : nil
+        }
+        if let now = current, !shuffle, !now.album.isEmpty,
+           now.album == next.album, now.artist == next.artist { return nil }
+        guard duration > 40 else { return nil }
+        guard let meter = LevelMeter.meter(for: player.currentItem) else {
+            return remaining <= longest ? remaining : nil
+        }
+        if remaining <= 30, meter.quietSeconds >= 1.2 { return min(remaining, longest) }
+        let short = min(3, longest)
+        return remaining <= short ? remaining : nil
+    }
+
+    /// Mix: the transition you picked for this pair in the playlist, and when it starts.
+    /// Auto waits for the song to wind down, as AutoMix does.
+    private func mixTransition(into next: QueueItem) -> (MixShape, Double)? {
+        guard let key = mixKey, let now = current else { return nil }
+        let choice = MixStore.shared.choice(key, from: now.key, to: next.key)
+        if choice.style == .auto {
+            return blendLength(into: next, forceAuto: true).map { (MixShape(style: .auto), $0) }
+        }
+        let length = min(choice.seconds, max(1, duration * 0.4))
+        return remaining <= length ? (MixShape(style: choice.style), remaining) : nil
+    }
+
     private func maybeCrossfade() {
         let s = AppSettings.shared
-        guard s.crossfade, !crossfading, isPlaying, repeatMode != .one, sleepTimer != .endOfSong,
-              duration > s.crossfadeSeconds * 2, remaining <= s.crossfadeSeconds, remaining > 0.5,
-              let next = nextItem else { return }
+        let mixing = MixStore.shared.isOn(mixKey) && !shuffle
+        guard mixing || s.crossfade || s.automix, !crossfading, isPlaying, repeatMode != .one, sleepTimer != .endOfSong,
+              remaining > 0.5, let next = nextItem else { return }
+        let plan = mixing ? mixTransition(into: next) : blendLength(into: next).map { (MixShape(style: .fade), $0) }
+        guard let plan else { return }
+        let shape = plan.0, fadeLength = plan.1
         let src: StreamSource
         if let local = next.localFile {
             src = StreamSource(url: local, origin: .local, format: next.localFormat ?? "aac", gainDb: next.gainDb ?? 0)
@@ -480,14 +522,12 @@ final class PlayerEngine: ObservableObject {
         prefetched[next.key] = nil
         crossfading = true
         let outgoing = player
-        let fadeLength = remaining
         Task { [weak self] in
             guard let self else { return }
             let incoming = self.standby
             self.active = 1 - self.active
             self.index += 1
             self.start(src, for: next, on: incoming)
-            let target = self.itemVolume
             incoming.volume = 0
             incoming.play()
             self.position = 0
@@ -498,14 +538,21 @@ final class PlayerEngine: ObservableObject {
             self.fadeTimer?.invalidate()
             self.fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
                 MainActor.assumeIsolated {
+                    guard let self else { timer.invalidate(); return }
                     let t = min(1, Date().timeIntervalSince(started) / max(fadeLength, 0.1))
-                    outgoing.volume = startVolume * Float(1 - t)
-                    incoming.volume = target * Float(t)
+                    // Equal-power curves for fades: no dip in loudness halfway through.
+                    let v = shape.volumes(t), bass = shape.bass(t)
+                    outgoing.volume = startVolume * Float(v.out)
+                    incoming.volume = self.itemVolume * Float(v.in)
+                    // Rise and Blend: the filter sweep and bass hand-over, in the effects tap.
+                    TransitionFX.of(outgoing.currentItem)?.set(lowpassHz: shape.lowpass(t), bassDb: bass.out)
+                    TransitionFX.of(incoming.currentItem)?.set(lowpassHz: 22_000, bassDb: bass.in)
                     if t >= 1 {
                         timer.invalidate()
+                        TransitionFX.of(incoming.currentItem)?.reset()
                         outgoing.pause()
                         outgoing.replaceCurrentItem(with: nil)
-                        self?.crossfading = false
+                        self.crossfading = false
                     }
                 }
             }
@@ -517,6 +564,7 @@ final class PlayerEngine: ObservableObject {
         fadeTimer?.invalidate()
         standby.pause()
         standby.replaceCurrentItem(with: nil)
+        TransitionFX.of(player.currentItem)?.reset()
         player.volume = itemVolume
         crossfading = false
     }

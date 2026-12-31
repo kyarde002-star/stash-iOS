@@ -413,6 +413,7 @@ struct SettingsView: View {
         .init(id: "Streaming: Online / Offline", page: .playback, keywords: "offline online stream cellular data"),
         .init(id: "Autoplay radio", page: .playback, keywords: "radio autoplay engine"),
         .init(id: "Crossfade", page: .playback, keywords: "crossfade blend gapless"),
+        .init(id: "AutoMix", page: .playback, keywords: "automix auto mix blend transition dj gapless"),
         .init(id: "Save battery in Low Power Mode", page: .playback, keywords: "battery power low power saver energy"),
         .init(id: "Resume when headphones reconnect", page: .playback, keywords: "headphones bluetooth"),
         .init(id: "Lyrics", page: .playback, keywords: "lyrics synced lrc translate translation romanize romaji"),
@@ -634,7 +635,13 @@ struct PlaybackSettingsView: View {
                 ChoiceRow(title: "Radio engine", subtitle: "Where Start radio and autoplay find their songs",
                           options: RadioEngineKind.allCases, selection: $settings.radioEngine, label: { $0.label })
                 RowDivider()
-                SettingRow(title: "Crossfade", subtitle: settings.crossfade ? "\(Int(settings.crossfadeSeconds)) s blend. Skips still cut." : "Blend into the next song. Skips still cut.") {
+                SettingRow(title: "AutoMix", subtitle: "Starts the next song as this one winds down, so they blend. Albums played in order stay gapless.") {
+                    Toggle("", isOn: $settings.automix).labelsHidden()
+                }
+                RowDivider()
+                SettingRow(title: "Crossfade", subtitle: settings.crossfade
+                           ? (settings.automix ? "AutoMix blends for up to \(Int(settings.crossfadeSeconds)) s. Skips still cut." : "\(Int(settings.crossfadeSeconds)) s blend. Skips still cut.")
+                           : "Blend into the next song. Skips still cut.") {
                     Toggle("", isOn: $settings.crossfade).labelsHidden()
                 }
                 if settings.crossfade {

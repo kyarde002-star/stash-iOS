@@ -4,21 +4,22 @@ import SwiftData
 /// Colours and building blocks matched to the Android app's dark UI.
 enum Palette {
     // Deep Water (the default) swaps in its blues; Classic keeps the greys.
-    static var card: Color { pick(Color(white: 0.07), Water.card, Lineup.card, Mixtape.card) }
-    static var cardRaised: Color { pick(Color(white: 0.10), Water.cardRaised, Lineup.cardRaised, Mixtape.cardRaised) }
-    static var stroke: Color { pick(Color.white.opacity(0.07), Water.stroke, Color.white.opacity(0.08), Color.white.opacity(0.08)) }
-    static var skeleton: Color { pick(Color(white: 0.09), Water.cardRaised, Lineup.cardRaised, Mixtape.cardRaised) }
-    static var secondary: Color { pick(Color.white.opacity(0.55), Water.secondary, Lineup.secondary, Mixtape.secondary) }
-    static var tertiary: Color { pick(Color.white.opacity(0.35), Water.secondary.opacity(0.7), Lineup.secondary.opacity(0.7), Mixtape.secondary.opacity(0.7)) }
-    static var sheet: Color { pick(Color(red: 0.11, green: 0.11, blue: 0.16), Water.sheet, Lineup.sheet, Mixtape.sheet) }
+    static var card: Color { pick(Color(white: 0.07), Water.card, Lineup.card, Mixtape.card, LiveWire.card) }
+    static var cardRaised: Color { pick(Color(white: 0.10), Water.cardRaised, Lineup.cardRaised, Mixtape.cardRaised, LiveWire.cardRaised) }
+    static var stroke: Color { pick(Color.white.opacity(0.07), Water.stroke, Color.white.opacity(0.08), Color.white.opacity(0.08), Color.white.opacity(0.08)) }
+    static var skeleton: Color { pick(Color(white: 0.09), Water.cardRaised, Lineup.cardRaised, Mixtape.cardRaised, LiveWire.cardRaised) }
+    static var secondary: Color { pick(Color.white.opacity(0.55), Water.secondary, Lineup.secondary, Mixtape.secondary, LiveWire.secondary) }
+    static var tertiary: Color { pick(Color.white.opacity(0.35), Water.secondary.opacity(0.7), Lineup.secondary.opacity(0.7), Mixtape.secondary.opacity(0.7), LiveWire.secondary.opacity(0.7)) }
+    static var sheet: Color { pick(Color(red: 0.11, green: 0.11, blue: 0.16), Water.sheet, Lineup.sheet, Mixtape.sheet, LiveWire.sheet) }
 
-    /// The colour for the look in use: Classic, Deep Water, Lineup, Mixtape.
-    private static func pick(_ classic: Color, _ water: Color, _ lineup: Color, _ mixtape: Color) -> Color {
+    /// The colour for the look in use: Classic, Deep Water, Lineup, Mixtape, Live Wire.
+    private static func pick(_ classic: Color, _ water: Color, _ lineup: Color, _ mixtape: Color, _ liveWire: Color) -> Color {
         switch AppLook.current {
         case .classic: return classic
         case .deepWater: return water
         case .lineup: return lineup
         case .mixtape: return mixtape
+        case .liveWire: return liveWire
         }
     }
 
@@ -27,6 +28,7 @@ enum Palette {
         case .deepWater: return Water.ground
         case .lineup: return Lineup.ground
         case .mixtape: return Mixtape.ground
+        case .liveWire: return LiveWire.ground
         case .classic: break
         }
         switch settings.theme {

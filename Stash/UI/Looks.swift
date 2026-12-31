@@ -3,7 +3,7 @@ import SwiftUI
 /// Settings › Appearance › Look. Classic is the default; the others are always dark and keep one
 /// fixed colour for buttons and highlights (album covers show as they are).
 enum AppLook: String, CaseIterable, Identifiable {
-    case classic, deepWater, lineup, mixtape
+    case classic, deepWater, lineup, mixtape, liveWire
     var id: String { rawValue }
 
     var label: String {
@@ -12,6 +12,7 @@ enum AppLook: String, CaseIterable, Identifiable {
         case .deepWater: return "Deep Water"
         case .lineup: return "Lineup"
         case .mixtape: return "Mixtape"
+        case .liveWire: return "Live Wire"
         }
     }
     var about: String {
@@ -20,6 +21,7 @@ enum AppLook: String, CaseIterable, Identifiable {
         case .deepWater: return "Deep blue with light from above. One blue glow for buttons and highlights."
         case .lineup: return "Black and hot pink, with a lineup height chart behind everything and tall capitals."
         case .mixtape: return "A city at night: glowing yellow lamps, a heart-rate line, mustard highlights."
+        case .liveWire: return "Black, with barbed wire glowing molten orange underneath, embers, and molten highlights."
         }
     }
 
@@ -40,6 +42,7 @@ enum AppLook: String, CaseIterable, Identifiable {
         case .deepWater: return Water.cyan
         case .lineup: return Lineup.pink
         case .mixtape: return Mixtape.gold
+        case .liveWire: return LiveWire.molten
         }
     }
     /// Text on that colour.
@@ -47,14 +50,15 @@ enum AppLook: String, CaseIterable, Identifiable {
         switch self {
         case .lineup: return Color(red: 0.086, green: 0.031, blue: 0.067)
         case .mixtape: return Color(red: 0.078, green: 0.071, blue: 0.02)
+        case .liveWire: return Color(red: 0.102, green: 0.027, blue: 0)
         default: return .black
         }
     }
     /// The song that's on is a solid bar in the look's colour (Lineup and Mixtape).
-    var fillsCurrentRow: Bool { self == .lineup || self == .mixtape }
+    var fillsCurrentRow: Bool { self == .lineup || self == .mixtape || self == .liveWire }
     /// Titles and small labels in the tall font.
     var tallType: Bool { self == .lineup }
-    var tallLabels: Bool { self == .lineup || self == .mixtape }
+    var tallLabels: Bool { self == .lineup || self == .mixtape || self == .liveWire }
 }
 
 enum Lineup {
@@ -74,6 +78,44 @@ enum Mixtape {
     static let secondary = Color(red: 0.69, green: 0.67, blue: 0.573)
     static let sheet = Color(red: 0.08, green: 0.08, blue: 0.065)
     static let olive = Color(red: 0.36, green: 0.353, blue: 0.133)         // #5c5a22
+}
+
+enum LiveWire {
+    static let molten = Color(red: 1.0, green: 0.478, blue: 0.102)        // #ff7a1a
+    static let glow = Color(red: 1.0, green: 0.353, blue: 0.078)          // #ff5a14
+    static let ground = Color(red: 0.027, green: 0.024, blue: 0.02)       // #070605
+    static let card = Color(red: 0.067, green: 0.051, blue: 0.047).opacity(0.88)
+    static let cardRaised = Color(red: 0.125, green: 0.098, blue: 0.09)
+    static let secondary = Color(red: 0.702, green: 0.647, blue: 0.608)   // #b3a59b
+    static let sheet = Color(red: 0.09, green: 0.071, blue: 0.067)
+}
+
+/// Black with a molten glow rising from the bottom, and barbed wire with embers (a picture made
+/// from the wire drawn on the design canvas, so it looks the same as Windows).
+struct LiveWireBackdrop: View {
+    var strong = false
+    private static let wire: UIImage? = Bundle.main.path(forResource: "LiveWire", ofType: "png").flatMap(UIImage.init(contentsOfFile:))
+
+    var body: some View {
+        LiveWire.ground
+            .overlay(alignment: .bottom) {
+                RadialGradient(colors: [Color(red: 0.227, green: 0.071, blue: 0.024), Color(red: 0.11, green: 0.04, blue: 0.02), .clear],
+                               center: .bottom, startRadius: 0, endRadius: strong ? 620 : 520)
+                    .scaleEffect(x: 1.5, y: 1, anchor: .bottom)
+            }
+            .overlay {
+                if let wire = Self.wire {
+                    GeometryReader { g in
+                        Image(uiImage: wire).resizable().scaledToFill()
+                            .frame(width: g.size.width, height: g.size.height)
+                            .opacity(strong ? 1 : 0.85)
+                    }
+                }
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
 }
 
 /// Tall font, bundled (Big Shoulders Display, SIL Open Font License).
@@ -109,6 +151,8 @@ private struct LookTitle: ViewModifier {
                 .shadow(color: .black.opacity(0.5), radius: 10, x: 4, y: 7)
         case .mixtape:
             content.font(font).foregroundStyle(Mixtape.gold).shadow(color: Mixtape.gold.opacity(0.4), radius: 12)
+        case .liveWire:
+            content.font(font).foregroundStyle(LiveWire.molten).shadow(color: LiveWire.glow.opacity(0.35), radius: 12)
         default:
             content.font(font)
         }

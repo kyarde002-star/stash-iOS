@@ -68,6 +68,39 @@ struct YTMusicClient {
         }
     }
 
+    /// Suggestions as you type: ways to finish the search, then a few songs and artists
+    /// (the same list as YouTube Music's own search box).
+    func suggestions(_ input: String) async throws -> SearchSuggestions {
+        let json = try await api.suggestions(input)
+        var out = SearchSuggestions()
+        Self.walk(json, "searchSuggestionRenderer") { s in
+            let q = s.pathStr("navigationEndpoint", "searchEndpoint", "query")
+                ?? (s.pathArr("suggestion", "runs") ?? []).objects.compactMap { $0.str("text") }.joined()
+            if !q.isEmpty, !out.queries.contains(q) { out.queries.append(q) }
+        }
+        Self.walk(json, "musicResponsiveListItemRenderer") { r in
+            if let t = Self.track(from: r) { out.songs.append(t); return }
+            if let id = r.pathStr("navigationEndpoint", "browseEndpoint", "browseId"), id.hasPrefix("UC") {
+                let name = (r.arr("flexColumns")?.objects.first?.pathArr("musicResponsiveListItemFlexColumnRenderer", "text", "runs") ?? [])
+                    .objects.compactMap { $0.str("text") }.joined()
+                let thumbs = (r.path("thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails") as? JSONArray)?.objects ?? []
+                out.artists.append(RemoteArtist(id: id, name: name, artURL: ArtURL.upgrade(thumbs.last?.str("url"))))
+            }
+        }
+        out.queries = Array(out.queries.prefix(6)); out.songs = Array(out.songs.prefix(4)); out.artists = Array(out.artists.prefix(2))
+        return out
+    }
+
+    /// Every object under [key], anywhere in the answer, in order.
+    static func walk(_ node: Any, _ key: String, _ found: (JSONObject) -> Void) {
+        if let array = node as? JSONArray { for n in array { walk(n, key, found) } }
+        else if let object = node as? JSONObject {
+            for (k, v) in object {
+                if k == key, let o = v as? JSONObject { found(o) } else { walk(v, key, found) }
+            }
+        }
+    }
+
     /// Best YouTube Music song for a Spotify track, from a songs-filtered search
     /// (official audio first, as `searchCanonical` prefers).
     func findVideoId(artist: String, title: String, durationMs: Int, explicit: Bool?) async -> String? {
@@ -106,7 +139,8 @@ struct YTMusicClient {
     static func track(from r: JSONObject) -> RemoteTrack? {
         let watch = r.pathObj("overlay", "musicItemThumbnailOverlayRenderer", "content",
                               "musicPlayButtonRenderer", "playNavigationEndpoint", "watchEndpoint")
-        guard let videoId = r.pathStr("playlistItemData", "videoId") ?? watch?.str("videoId"),
+        guard let videoId = r.pathStr("playlistItemData", "videoId") ?? watch?.str("videoId")
+                ?? r.pathStr("navigationEndpoint", "watchEndpoint", "videoId"),
               let columns = r.arr("flexColumns")?.objects else { return nil }
         func runs(_ i: Int) -> [String] {
             guard i < columns.count else { return [] }
@@ -127,6 +161,8 @@ struct YTMusicClient {
                 durationText = durationText ?? last
                 parts.removeLast()
             }
+            // Search rows now say "Artist • 67M plays" where the album used to be: that isn't an album.
+            parts.removeAll { $0.range(of: #"^[\d.,]+\s*[KMB]?\s+(plays?|views?)$"#, options: [.regularExpression, .caseInsensitive]) != nil }
             col1 = parts.isEmpty ? [] : [parts[0]]
             if album.isEmpty, parts.count > 1 { album = parts[1] }
         }

@@ -78,6 +78,7 @@ struct AppBackdrop: View {
         case .deepWater: WaterBackdrop()
         case .lineup: LineupBackdrop()
         case .mixtape: MixtapeBackdrop()
+        case .liveWire: LiveWireBackdrop()
         case .classic: Palette.background(settings)
         }
     }

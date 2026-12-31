@@ -145,6 +145,8 @@ final class AppSettings: ObservableObject {
     @AppStorage("radioDepth") var radioDepth: RadioDepth = .mixed
     @AppStorage("crossfade") var crossfade = false
     @AppStorage("crossfadeSeconds") var crossfadeSeconds: Double = 6
+    /// Blend where each song winds down; albums in order stay gapless.
+    @AppStorage("automix") var automix = false
     @AppStorage("resumeOnHeadphones") var resumeOnHeadphones = false
 
     // Lyrics

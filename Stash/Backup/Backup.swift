@@ -24,7 +24,7 @@ enum Backup {
         "titleButton", "fullArtZoom", "fullArtPan", "fullArtBlend", "openOn", "playerArtStyle", "showTicker",
         "offlineMode", "lossless", "wifiQuality", "cellularQuality", "streamOnCellular", "dataSaver",
         "downloadQuality", "flacQuality", "downloadOnCellular", "upgradeToFlac", "lossyFallback", "fillTags",
-        "autoplayRadio", "radioEngine", "radioDepth", "crossfade", "crossfadeSeconds", "resumeOnHeadphones",
+        "autoplayRadio", "radioEngine", "radioDepth", "crossfade", "crossfadeSeconds", "automix", "resumeOnHeadphones",
         "showLyrics", "liveLyricsLine", "syncedLyricsOnly", "eqEnabled", "eqBands", "eqPreset", "bassBoost", "preamp",
         "normalize", "autoSync", "qobuzDiscovery", "pauseHistory", "folderStructure", "likeOnSpotify",
     ]

@@ -157,7 +157,7 @@ struct BetterMatchSheet: View {
                         TextField("Not here? Search YouTube", text: $query)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .submitLabel(.search)
-                            .onSubmit { Task { await search(query, wide: true) } }
+                            .onSubmit { Task { await search(query.isEmpty ? "\(item.artist) \(item.title)" : query, wide: true) } }
                         if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.tertiary) }.buttonStyle(.plain) }
                     }
                 } footer: {
@@ -195,6 +195,27 @@ struct BetterMatchSheet: View {
         } else {
             var found: [MatchCandidate] = []
             var seen = Set<String>()
+            // Re-recordings and special editions (SKZ2020, Japanese editions, OT8 versions) often
+            // have exactly the original's song name and differ only by album, so the songs search
+            // buries them. Words beyond the song's name ("skz2020") also look up albums, and their
+            // song with the same name goes first.
+            let titleWords = Matching.normalize(item.title)
+            let primary = item.artist.components(separatedBy: CharacterSet(charactersIn: ",&")).first?
+                .trimmingCharacters(in: .whitespaces) ?? item.artist
+            let extra = Matching.normalize(text).subtracting(titleWords).subtracting(Matching.normalize(primary))
+            if !extra.isEmpty {
+                let albums = Array(((try? await yt.searchAlbums("\(primary) \(extra.sorted().joined(separator: " "))")) ?? []).prefix(3))
+                for album in albums {
+                    guard let page = try? await yt.album(album.albumId) else { continue }
+                    for t in page.1 where Matching.jaccard(Matching.normalize(t.title), titleWords) >= 0.5 {
+                        guard seen.insert(t.youtubeId ?? t.title).inserted else { continue }
+                        var labelled = t
+                        if labelled.album.isEmpty { labelled.album = album.title }
+                        found.append(YTMusicClient.score(labelled, kind: .song, artist: item.artist, title: item.title,
+                                                         durationMs: item.durationMs, explicit: item.explicit))
+                    }
+                }
+            }
             let songs = (try? await yt.searchSongs(text)) ?? []
             let videos = (try? await yt.searchAllYouTube(text)) ?? []
             for (list, kind) in [(songs, MatchCandidate.Kind.song), (videos, .video)] {
@@ -214,7 +235,8 @@ struct BetterMatchSheet: View {
             Artwork(url: c.track.artURL, size: 48, corner: 4)
             VStack(alignment: .leading, spacing: 3) {
                 Text(c.track.title).lineLimit(2)
-                Text(c.track.artist).font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
+                Text(c.track.album.isEmpty ? c.track.artist : "\(c.track.artist) · \(c.track.album)")
+                    .font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
                 HStack(spacing: 5) {
                     tag(c.kind == .song ? "Song" : "Video")
                     if let d = c.lengthDelta {
