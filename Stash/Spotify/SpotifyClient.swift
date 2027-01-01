@@ -268,7 +268,9 @@ actor SpotifyClient {
     }
 
     private func mutate(_ op: String, _ variables: JSONObject) async throws {
-        guard let hash = liveHashes[op] ?? (await auth.freshHash(for: op, stale: "")) else {
+        var found = liveHashes[op]
+        if found == nil { found = await auth.freshHash(for: op, stale: "") }
+        guard let hash = found else {
             throw SpotifyError.requestFailed("Spotify's web player doesn't offer that change right now.")
         }
         liveHashes[op] = hash
