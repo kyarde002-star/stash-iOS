@@ -14,6 +14,7 @@ actor SpotifyClient {
         var out: [RemotePlaylist] = []
         var folders: [String?] = [nil]
         var seenFolders = Set<String>()
+        let me = (try? await auth.accessToken().username) ?? ""
         while let folder = folders.popLast() {
             var offset = 0
             while true {
@@ -35,10 +36,15 @@ actor SpotifyClient {
                     guard type == "Playlist", uri.hasPrefix("spotify:playlist:") else { continue }
                     let id = String(uri.dropFirst("spotify:playlist:".count))
                     let art = Self.largestSource((data.obj("images")?.arr("items")?.first as? JSONObject)?.arr("sources"))
+                    let owner = data.pathObj("ownerV2", "data")
+                    let ownerId = owner?.str("username") ?? owner?.str("id")
+                        ?? (owner?.str("uri") ?? "").replacingOccurrences(of: "spotify:user:", with: "")
+                    let collaborative = (data["collaborative"] as? Bool) == true
                     out.append(RemotePlaylist(
                         id: id, name: data.str("name") ?? "Untitled", artURL: art,
                         trackCount: data.obj("content")?.int("totalCount"),
-                        kind: .custom, revision: data.str("revisionId")
+                        kind: .custom, revision: data.str("revisionId"),
+                        editable: (!me.isEmpty && ownerId == me) || collaborative
                     ))
                 }
                 if items.count < 50 { break }
@@ -235,6 +241,103 @@ actor SpotifyClient {
             }
             throw SpotifyError.requestFailed("Spotify didn't save the change (HTTP \(resp.statusCode)).")
         }
+    }
+
+    // MARK: Editing your playlists
+    // Changes go to Spotify itself, so every Stash app (and Spotify) gets them at its next sync.
+    // Spotify's public Web API first; if it turns the web player's sign-in away, the same
+    // GraphQL mutations the web player sends.
+
+    private func api(_ method: String, _ path: String, body: Any? = nil) async throws -> (Int, Any?) {
+        for attempt in 0..<2 {
+            let s = try await auth.accessToken(forceRefresh: attempt > 0)
+            var req = URLRequest(url: URL(string: "https://api.spotify.com/v1" + path)!)
+            req.httpMethod = method
+            req.setValue("Bearer \(s.accessToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue(HTTP.desktopUA, forHTTPHeaderField: "User-Agent")
+            if let body {
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            }
+            let (data, resp) = try await HTTP.send(req)
+            if resp.statusCode == 401, attempt == 0 { continue }
+            return (resp.statusCode, try? JSONSerialization.jsonObject(with: data))
+        }
+        return (401, nil)
+    }
+
+    private func mutate(_ op: String, _ variables: JSONObject) async throws {
+        guard let hash = liveHashes[op] ?? (await auth.freshHash(for: op, stale: "")) else {
+            throw SpotifyError.requestFailed("Spotify's web player doesn't offer that change right now.")
+        }
+        liveHashes[op] = hash
+        let s = try await auth.accessToken()
+        let body: JSONObject = ["operationName": op, "variables": variables,
+                                "extensions": ["persistedQuery": ["version": 1, "sha256Hash": hash]]]
+        let (data, resp) = try await HTTP.postJSON(SpotifyAuth.Config.graphQLEndpoint, body: body, headers: try await headers(token: s.accessToken))
+        let text = String(decoding: data, as: UTF8.self)
+        if resp.statusCode != 200 || text.contains("PersistedQueryNotFound") || text.range(of: #""errors"\s*:\s*\[\s*\{"#, options: .regularExpression) != nil {
+            throw SpotifyError.requestFailed("Spotify didn't save that (HTTP \(resp.statusCode)).")
+        }
+    }
+
+    private func notYours(_ status: Int, _ json: Any?) -> Bool {
+        guard status == 403, let json, let data = try? JSONSerialization.data(withJSONObject: json) else { return false }
+        return String(decoding: data, as: UTF8.self).range(of: "owner|permission|not allowed", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Adds songs (Spotify track URIs) to the end of one of your playlists.
+    func addToPlaylist(_ playlistId: String, uris: [String]) async throws {
+        let (status, json) = try await api("POST", "/playlists/\(playlistId)/tracks", body: ["uris": uris])
+        if (200..<300).contains(status) { return }
+        if notYours(status, json) { throw SpotifyError.requestFailed("That playlist isn't yours to edit.") }
+        try await mutate("addToPlaylist", ["playlistItemUris": uris, "playlistUri": "spotify:playlist:\(playlistId)",
+                                           "newPosition": ["moveType": "BOTTOM_OF_PLAYLIST", "fromUid": NSNull()]])
+    }
+
+    /// Takes songs (Spotify track URIs) out of one of your playlists (every copy of each).
+    func removeFromPlaylist(_ playlistId: String, uris: [String]) async throws {
+        let (status, json) = try await api("DELETE", "/playlists/\(playlistId)/tracks", body: ["tracks": uris.map { ["uri": $0] }])
+        if (200..<300).contains(status) { return }
+        if notYours(status, json) { throw SpotifyError.requestFailed("That playlist isn't yours to edit.") }
+        // The web player removes by each entry's uid, so read the playlist to find them.
+        var uids: [String] = []
+        var offset = 0
+        while true {
+            let page = try await graphQL("fetchPlaylist", ["uri": "spotify:playlist:\(playlistId)", "offset": offset, "limit": 100,
+                                                           "enableWatchFeedEntrypoint": false], seed: SpotifyAuth.Config.hashFetchPlaylist)
+            let items = page.pathArr("data", "playlistV2", "content", "items")?.objects ?? []
+            for w in items { if let uri = w.pathStr("itemV2", "data", "uri"), uris.contains(uri), let uid = w.str("uid") { uids.append(uid) } }
+            if items.count < 100 { break }
+            offset += 100
+        }
+        if uids.isEmpty { return }
+        try await mutate("removeFromPlaylist", ["playlistUri": "spotify:playlist:\(playlistId)", "uids": uids])
+    }
+
+    /// The Spotify copy of a song that came from YouTube Music, or nil when nothing is
+    /// confidently the same recording (title and artist words, then the length).
+    func findTrack(title: String, artist: String, durationMs: Int) async throws -> RemoteTrack? {
+        let primary = artist.components(separatedBy: CharacterSet(charactersIn: ",&")).first?.trimmingCharacters(in: .whitespaces) ?? artist
+        let q = "\(title) \(primary)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        var candidates: [RemoteTrack] = []
+        let (status, json) = try await api("GET", "/search?type=track&limit=10&q=\(q)")
+        if status == 200, let items = ((json as? JSONObject)?["tracks"] as? JSONObject)?["items"] as? JSONArray {
+            for x in items.objects {
+                guard let uri = x.str("uri") else { continue }
+                let artists = (x["artists"] as? JSONArray)?.objects.compactMap { $0.str("name") }.joined(separator: ", ") ?? ""
+                let album = x["album"] as? JSONObject
+                let art = (album?["images"] as? JSONArray)?.objects.first?.str("url")
+                candidates.append(RemoteTrack(title: x.str("name") ?? "", artist: artists, album: album?.str("name") ?? "",
+                                              durationMs: x.int("duration_ms") ?? 0, spotifyUri: uri, artURL: art))
+            }
+        } else {
+            candidates = (try? await search("\(title) \(primary)", limit: 10)) ?? []
+        }
+        let scored = candidates.map { ($0, YTMusicClient.score($0, kind: .song, artist: artist, title: title, durationMs: durationMs, explicit: nil).score) }
+        guard let best = scored.max(by: { $0.1 < $1.1 }), best.1 >= 0.75 else { return nil }
+        return best.0
     }
 
     // MARK: GraphQL plumbing

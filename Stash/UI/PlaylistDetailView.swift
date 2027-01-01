@@ -10,6 +10,7 @@ struct PlaylistDetailView: View {
     @EnvironmentObject private var downloads: DownloadManager
     @EnvironmentObject private var sync: SyncEngine
     @EnvironmentObject private var accent: AccentStore
+    @EnvironmentObject private var router: UIRouter
     @Environment(\.dismiss) private var dismiss
     @State private var searching = false
     @State private var filter = ""
@@ -118,6 +119,13 @@ struct PlaylistDetailView: View {
                                     Button(role: .destructive) { sync.remove(t, from: playlist) } label: {
                                         Label("Remove from playlist", systemImage: "minus.circle")
                                     }
+                                } else if playlist.musicSource == .spotify, playlist.spotifyEditable == true {
+                                    Button(role: .destructive) {
+                                        Task {
+                                            do { try await sync.removeOnSpotify(t, from: playlist); router.showToast("Removed from \(playlist.name) on Spotify") }
+                                            catch { router.showToast(error.localizedDescription) }
+                                        }
+                                    } label: { Label("Remove from playlist (on Spotify)", systemImage: "minus.circle") }
                                 }
                             }
                     }

@@ -152,6 +152,8 @@ struct NewTag: View {
 struct AddToPlaylistSheet: View {
     let tracks: [Track]
     @Query(filter: #Predicate<Playlist> { $0.source == "LOCAL" }, sort: \Playlist.name) private var mine: [Playlist]
+    @Query(filter: #Predicate<Playlist> { $0.source == "SPOTIFY" && $0.spotifyEditable == true }, sort: \Playlist.name) private var onSpotify: [Playlist]
+    @State private var saving = false
     @EnvironmentObject private var sync: SyncEngine
     @EnvironmentObject private var router: UIRouter
     @Environment(\.dismiss) private var dismiss
@@ -178,7 +180,36 @@ struct AddToPlaylistSheet: View {
                     }
                     .buttonStyle(.plain)
                 }
+                if !onSpotify.isEmpty {
+                    Section {
+                        ForEach(onSpotify) { p in
+                            Button {
+                                saving = true
+                                Task {
+                                    do {
+                                        let r = try await sync.addOnSpotify(tracks, to: p)
+                                        router.showToast(!r.missing.isEmpty ? "Couldn't find \(r.missing.joined(separator: ", ")) on Spotify"
+                                                         : r.added > 0 ? "Added to \(p.name) on Spotify" : "Already in \(p.name)")
+                                        dismiss()
+                                    } catch { router.showToast(error.localizedDescription) }
+                                    saving = false
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    PlaylistArtwork(playlist: p, size: 44)
+                                    VStack(alignment: .leading) {
+                                        Text(p.name)
+                                        Text("\(p.trackCount) songs · saved on Spotify").font(.caption).foregroundStyle(Palette.secondary)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(saving)
+                        }
+                    } header: { Text("On Spotify") }
+                }
             }
+            .overlay { if saving { ProgressView("Saving to Spotify…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
             .navigationTitle("Add to playlist")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }

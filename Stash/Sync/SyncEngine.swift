@@ -76,9 +76,12 @@ final class SyncEngine: ObservableObject {
             existing.name = p.name
             if let art = p.artURL { existing.artURL = art }
             if let count = p.trackCount, existing.entries.isEmpty { existing.trackCount = count }
+            if source == .spotify { existing.spotifyEditable = p.editable }
         } else {
-            context.insert(Playlist(key: key, name: p.name, source: source, sourceId: p.id,
-                                    kind: p.kind, artURL: p.artURL, trackCount: p.trackCount ?? 0))
+            let made = Playlist(key: key, name: p.name, source: source, sourceId: p.id,
+                                kind: p.kind, artURL: p.artURL, trackCount: p.trackCount ?? 0)
+            if source == .spotify { made.spotifyEditable = p.editable }
+            context.insert(made)
         }
     }
 
@@ -253,6 +256,35 @@ final class SyncEngine: ObservableObject {
         playlist.entries.removeAll { $0.track?.key == track.key }
         playlist.trackCount = playlist.entries.count
         try? context.save()
+    }
+
+    /// Adds songs to one of your Spotify playlists: saved on Spotify, so every Stash app (and
+    /// Spotify) has it at its next sync. Songs from YouTube Music are matched to their Spotify copy
+    /// first (which keeps playing the same YouTube version); ones with no confident match are
+    /// returned, not guessed.
+    func addOnSpotify(_ tracks: [Track], to playlist: Playlist) async throws -> (added: Int, missing: [String]) {
+        var uris: [String] = [], add: [Track] = [], missing: [String] = []
+        for t in tracks {
+            if let uri = t.spotifyUri { uris.append(uri); add.append(t); continue }
+            guard let found = try? await SpotifyClient.shared.findTrack(title: t.title, artist: t.artist, durationMs: t.durationMs) else {
+                missing.append(t.title); continue
+            }
+            var r = found
+            r.youtubeId = t.youtubeId
+            if r.artURL == nil { r.artURL = t.artURL }
+            uris.append(found.spotifyUri ?? "")
+            add.append(upsertTrack(r))
+        }
+        if !uris.isEmpty { try await SpotifyClient.shared.addToPlaylist(playlist.sourceId, uris: uris) }
+        let fresh = add.filter { t in !playlist.entries.contains { $0.track?.key == t.key } }
+        if !fresh.isEmpty { self.add(fresh, to: playlist) }
+        return (fresh.count, missing)
+    }
+
+    /// Takes a song out of one of your Spotify playlists, on Spotify too.
+    func removeOnSpotify(_ track: Track, from playlist: Playlist) async throws {
+        if let uri = track.spotifyUri { try await SpotifyClient.shared.removeFromPlaylist(playlist.sourceId, uris: [uri]) }
+        remove(track, from: playlist)
     }
 
     func delete(_ playlist: Playlist) {

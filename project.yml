@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "0.9.5.2"
-    CURRENT_PROJECT_VERSION: "27"
+    MARKETING_VERSION: "0.9.6"
+    CURRENT_PROJECT_VERSION: "28"
     DEVELOPMENT_TEAM: ""            # set your team in Xcode (Signing & Capabilities)
     CODE_SIGN_STYLE: Automatic
 targets:

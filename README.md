@@ -51,6 +51,16 @@ The project's shared Tidal relay and the JioSaavn fallback were not ported. Both
 - **Auto-sync** runs when you open the app, at most once every 6 hours, rather than on a schedule.
 - **Sign-in** happens in an in-app web view that uses a fresh, private browser session each time. If Google refuses to sign you in there, use **Paste cookie** (Settings › Accounts), the same fallback the Android README describes.
 
+## 0.9.6: Edit your Spotify playlists
+
+Add to playlist now also lists your Spotify playlists (ones you own or can edit; Spotify's own
+mixes can't be). Adding or removing a song saves the change on Spotify, so every Stash app (and
+Spotify itself) has it at its next sync, and Stash shows it at once. A song from YouTube Music is
+matched to its Spotify copy first (title, artist and length) and keeps playing the same YouTube
+version; if there's no confident match, Stash says so instead of adding the wrong song. Changes
+go through Spotify's Web API with your existing Spotify sign-in, falling back to the web
+player's own requests if Spotify turns that away. Same in Stash for Windows 0.9.6.
+
 ## 0.9.5.2: Finding special versions
 
 "Find a better match" can now find re-recordings and special editions that share the original's

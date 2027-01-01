@@ -139,6 +139,9 @@ final class Playlist {
     /// Album artist, for saved albums.
     var subtitle: String?
     var lastPlayed: Date?
+    // Added in 0.9.6
+    /// A Spotify playlist you can edit: adding and removing songs here saves on Spotify.
+    var spotifyEditable: Bool?
 
     @Relationship(deleteRule: .cascade, inverse: \PlaylistEntry.playlist)
     var entries: [PlaylistEntry] = []
@@ -251,6 +254,8 @@ struct RemotePlaylist: Hashable, Sendable, Identifiable {
     var kind: PlaylistKind
     var revision: String? = nil
     var subtitle: String? = nil
+    /// Yours (or shared with you to edit) on Spotify: songs can be added and removed from Stash.
+    var editable: Bool = false
 }
 
 /// An album from a service's catalogue (browse, search, saved albums).
